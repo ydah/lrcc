@@ -159,6 +159,40 @@ static int atomic_update(Function *f, const char *op, Type *t, Type *calc,
     return post ? prev : desired;
 }
 
+static int atomic_builtin(Function *f, Node *n) {
+    Node *a = n->child;
+    Type *t = sem(n)->op_type;
+    int addr = expr(f, a);
+    if (is(n, "atomic_thread_fence") || is(n, "atomic_signal_fence")) {
+        if (is(n, "atomic_thread_fence")) emit(f, "fence", NULL, 0, 0);
+        return 0;
+    }
+    if (is(n, "atomic_is_lock_free"))
+        return constant(f, &bool_type, t->size <= 8 && !(t->size & (t->size - 1)));
+    Node *arg = a->next;
+    int expected = 0, value = 0;
+    if (is(n, "atomic_compare_exchange_n")) {
+        expected = expr(f, arg);
+        arg = arg->next;
+    }
+    bool fetch = !strncmp(n->kind, "atomic_fetch_", 13);
+    if (!is(n, "atomic_load_n")) {
+        value = converted(f, arg, t);
+        if (sem(n)->value) value = scale(f, value, t->base);
+        arg = arg->next;
+    }
+    // Use seq_cst and strong CAS for every order, preserving argument side effects.
+    for (; arg; arg = arg->next) expr(f, arg);
+    if (fetch) {
+        const char *op = is(n, "atomic_fetch_add") ? "+" : is(n, "atomic_fetch_sub") ? "-" :
+                         is(n, "atomic_fetch_and") ? "&" : is(n, "atomic_fetch_or") ? "|" : "^";
+        return atomic_update(f, op, t, t, addr, value, true);
+    }
+    const char *op = expected ? "atomic_compare_exchange" : is(n, "atomic_store_n") ?
+                     "atomic_store" : is(n, "atomic_load_n") ? "atomic_load" : "atomic_exchange";
+    return atomic_op(f, op, t, addr, value, expected);
+}
+
 static int initialize_local(Function *f, Node *d, Node *initializer) {
     Object *o = sem(d)->obj;
     int addr = local(f, o->slot);
@@ -239,6 +273,7 @@ static int expr(Function *f, Node *n) {
         return converted(f, b, t);
     }
     if (is(n, "!")) return emit(f, "!", t, condition(f, a), 0)->dest;
+    if (!strncmp(n->kind, "atomic_", 7)) return atomic_builtin(f, n);
     if (is(n, "call")) {
         int count = 0;
         for (Node *arg = b->child; arg; arg = arg->next) count++;

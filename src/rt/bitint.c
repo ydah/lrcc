@@ -52,7 +52,7 @@ static void shift_left(uint64_t *a, int n, uint64_t bit) {
     }
 }
 
-static uint64_t bit_at(const uint64_t *a, int i) {
+static int bit_at(const uint64_t *a, int i) {
     return (a[i / 64] >> (i % 64)) & 1;
 }
 

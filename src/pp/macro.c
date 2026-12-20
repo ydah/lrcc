@@ -328,7 +328,7 @@ static void builtin(PP *pp, const char *name, const char *value) {
 void init_macros(PP *pp) {
     static const char *const macros[] = {
         "__STRICT_ANSI__ 1", "__STDC__ 1", "__STDC_VERSION__ 202311L", "__lrcc__ 1",
-        "__STDC_NO_ATOMICS__ 1", "__STDC_UTF_16__ 1", "__STDC_UTF_32__ 1",
+        "__STDC_UTF_16__ 1", "__STDC_UTF_32__ 1",
         "__STDC_EMBED_FOUND__ 1", "__STDC_EMBED_EMPTY__ 2", "__STDC_EMBED_NOT_FOUND__ 0",
         "__x86_64__ 1", "__x86_64 1", "__amd64__ 1", "__amd64 1", "__linux__ 1",
         "__linux 1", "__gnu_linux__ 1", "__unix__ 1", "__unix 1", "__ELF__ 1",

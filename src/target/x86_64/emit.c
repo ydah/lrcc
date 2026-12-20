@@ -202,6 +202,9 @@ static void instruction(Function *f, Inst *i, Arguments *params) {
         if (!i->b) fprintf(out, "\tmovl $%d, %%ecx\n", (int)i->imm);
         fputs("\txorl %eax, %eax\n\trep stosb\n", out);
         return;
+    } else if (!strcmp(op, "fence")) {
+        fputs("\tmfence\n", out);
+        return;
     } else if (!strncmp(op, "atomic_", 7)) {
         emit_atomic(out, i);
     } else if (!strcmp(op, "load")) {

@@ -676,6 +676,73 @@ static void check_record(Parser *p, Node *n, Type *to, Type *from) {
         error_at(p, n->tok, "incompatible record types");
 }
 
+static bool atomic_builtin(Function *f, Node *n) {
+    Node *callee = n->child;
+    if (!is(callee, "id")) return false;
+    const char *name = callee->tok->text;
+    if (!strcmp(name, "__lrcc_atomic_is_lock_free")) n->kind = "atomic_is_lock_free";
+    else if (one_of(name, "__lrcc_atomic_fetch_add __lrcc_atomic_fetch_sub"))
+        n->kind = name + strlen("__lrcc_");
+    else if (one_of(name, "__atomic_load_n __atomic_store_n __atomic_exchange_n "
+                    "__atomic_compare_exchange_n __atomic_thread_fence __atomic_signal_fence "
+                    "__atomic_fetch_add __atomic_fetch_sub __atomic_fetch_or __atomic_fetch_xor "
+                    "__atomic_fetch_and")) n->kind = name + 2;
+    else return false;
+    Node *a = n->child = callee->next->child;
+    bool fence = is(n, "atomic_thread_fence") || is(n, "atomic_signal_fence");
+    bool compare = is(n, "atomic_compare_exchange_n");
+    bool query = is(n, "atomic_is_lock_free");
+    int arity = fence || query ? 1 : is(n, "atomic_load_n") ? 2 : compare ? 6 : 3;
+    int count = 0;
+    for (Node *arg = a; arg; arg = arg->next) count++;
+    if (count != arity) {
+        error_at(f->p, n->tok, "wrong number of arguments to %s", name);
+        return true;
+    }
+    Type *types[6];
+    int index = 0;
+    for (Node *arg = a; arg; arg = arg->next, index++) {
+        Type *t = types[index] = value(f, arg);
+        if (query || index < (compare ? 4 : arity - 1)) continue;
+        int64_t order;
+        if (t->kind != INT_T && t->kind != BOOL_T)
+            error_at(f->p, arg->tok, "expected integer memory order");
+        else if (eval_integer(arg, &order)) {
+            bool load = is(n, "atomic_load_n") || (compare && index == 5);
+            bool store = is(n, "atomic_store_n");
+            if (order < 0 || order > 5 || (load && (order == 3 || order == 4)) ||
+                (store && (order == 1 || order == 2 || order == 4)))
+                error_at(f->p, arg->tok, "invalid memory order");
+        }
+    }
+    if (fence) {
+        sem(n)->type = &void_type;
+        return true;
+    }
+    if (types[0]->kind != PTR_T || !types[0]->base->size || types[0]->base->kind == ARRAY_T ||
+        types[0]->base->kind == OPAQUE_T) {
+        error_at(f->p, n->tok, "expected pointer to atomic object");
+        return true;
+    }
+    Type *t = sem(n)->op_type = unqualified(types[0]->base);
+    if (compare && (types[1]->kind != PTR_T || !compatible(types[1]->base, t)))
+        error_at(f->p, n->tok, "expected pointer to non-atomic value");
+    if (!strncmp(n->kind, "atomic_fetch_", 13)) {
+        bool pointer = t->kind == PTR_T && (t->base->size || t->base->bound) &&
+                       (is(n, "atomic_fetch_add") || is(n, "atomic_fetch_sub"));
+        // C fetch operations count elements. GCC's builtins count bytes.
+        sem(n)->value = pointer && !strncmp(name, "__lrcc_", 7);
+        if ((!pointer && t->kind != INT_T) || (types[1]->kind != INT_T && types[1]->kind != BOOL_T))
+            error_at(f->p, n->tok, "invalid atomic fetch operands");
+    } else if (arity >= 3) {
+        Type *desired = types[compare ? 2 : 1];
+        if (desired->kind == VOID_T) error_at(f->p, n->tok, "invalid atomic value");
+        check_record(f->p, n, t, desired);
+    }
+    sem(n)->type = compare || query ? &bool_type : is(n, "atomic_store_n") ? &void_type : t;
+    return true;
+}
+
 static Type *expr(Function *f, Node *n) {
     if (is(n, "generic")) return generic_selection(f, n);
     Parser *p = f->p;
@@ -733,6 +800,8 @@ static Type *expr(Function *f, Node *n) {
         if (!((s->type->kind == INT_T && s->type->size >= 4) ||
               s->type == &double_type || s->type->kind == PTR_T))
             error_at(p, n->tok, "unsupported va_arg type");
+    } else if (is(n, "call") && atomic_builtin(f, n)) {
+        return s->type;
     } else if (is(n, "call") && va_builtin(f, n)) {
         s->type = &void_type;
     } else if (is(n, "call")) {

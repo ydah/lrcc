@@ -143,7 +143,7 @@ The prototype used the Lrama 0.8.0 release. The compiler pins a Git revision fro
 Follow these conventions when building the parser.
 
 - Generate parser.c, parser.h, and parser.output for C and expr.c and expr.output for preprocessing expressions in build/gen/. Keep generated files out of the repository. Include them in release tarballs so users can build without Ruby.
-- The generated parser.c uses the exact path passed to `--header` in its `#include`. Run Lrama from the repository root and compile parser.c with `-I.`. In the prototype, gcc 13 with `-std=c17 -pedantic -Wall -Wextra` issued a single warning about an unused parameter. Apply `-Wno-unused-parameter` only to parser.c.
+- The generated parser.c uses the exact path passed to `--header` in its `#include`. Run Lrama from the repository root and compile parser.c with `-I.`. In the prototype, gcc 13 with `-std=c17 -pedantic -Wall -Wextra` issued a single warning about an unused parameter. Apply `-Wno-unused-parameter` only to the generated parsers.
 - Put `%expect 0` in the grammar file and always pass `-W` to Lrama. With `-W`, Lrama warns about empty rules that lack `%empty`, so mark every empty rule with `%empty`.
 - Put `.DELETE_ON_ERROR:` in the Makefile. Lrama writes its output files even when it finds conflicts and exits with status 1. Without this directive, a broken parser.c would remain for the next make invocation to use.
 - If the grammar file contains Japanese comments, run Lrama with `LANG=C.UTF-8`. With a US-ASCII locale, Lrama stops with “invalid byte sequence in US-ASCII”.
@@ -318,7 +318,7 @@ When concatenating string literals, check prefix combinations (`u8`, `u`, `U`, `
 
 ### 8.1 Approach
 
-Write the grammar in a single Lrama grammar file (src/parse/c23.y). Use LALR(1) with `%expect 0` to keep both shift/reduce and reduce/reduce conflicts at zero. Use `%nonassoc` to assign precedence only for the dangling else. Lrama excludes conflicts resolved by precedence from its count.
+Write the grammar in a single Lrama grammar file (src/parse/c23.y). Use LALR(1) with `%expect 0` to keep both shift/reduce and reduce/reduce conflicts at zero. Use `%precedence` to resolve the dangling else. Lrama excludes conflicts resolved by precedence from its count.
 
 Base the syntax rules on the standard’s grammar and adapt them using the J&P method. The standard’s treatment of typedef names prevents an LR(1) parser from using its grammar directly.
 
@@ -469,13 +469,15 @@ We tested the approaches in Sections 8.2 through 8.5 with a prototype built usin
 
 ### 8.7 Handling syntax errors
 
-Syntax error recovery has two stages.
+The C grammar synchronizes on semicolons in blocks and on semicolons or closing braces at file scope.
+Each recovery rule calls `yyerrok` so an error in the next statement can produce its own diagnostic.
+The `%after-shift-error-token` hook marks the current external declaration as invalid, so lrcc skips semantic analysis and AST output for it.
+If recovery discards a `save_context` or `function_head` symbol, its `%destructor` pops the corresponding scope.
 
-The first stage uses error rules in the grammar. Add `error ';'` and `error '}'` alternatives to block_item and external_declaration so the parser can skip a statement or declaration and resume parsing. During recovery, the parser may discard a symbol that pushed a scope without executing the matching pop. Attach a `%destructor` to the nonterminals that push scopes (save_context and function_definition1) to pop the scope if recovery discards the symbol.
+String aliases give tokens readable names in diagnostics. When the lexical filter returns `TYPE` or `VARIABLE`, `yyerror` also reports the identifier spelling.
+Use `--trace-parser` to inspect the parser stack, source locations, and values printed by `%printer`.
 
-The second stage uses Lrama’s `-e` repair mechanism. It works well for errors such as a missing `;`, where inserting a token lets parsing continue. Supply semantic values for inserted tokens with `%error-token` and use a placeholder such as `<error>` for NAME. Since repair also executes semantic actions, mark the resulting AST as containing errors and suppress secondary diagnostics for that external declaration during semantic analysis. Allow repair to be disabled with `YYERROR_RECOVERY_ENABLED` in case it leads to an incorrect parse.
-
-Lrama generates messages of the form “syntax error, unexpected X, expecting Y” using raw token names. TYPE and VARIABLE can produce obscure messages such as “unexpected VARIABLE, expecting TYPE”. In yyerror, look up the last token returned by the lexical filter in Parser and rewrite identifier errors using the actual spelling, as in “'x' is not a type name”.
+Automatic token insertion (`-e`) remains disabled. It would require valid placeholder locations and semantic values for inserted tokens, including both parts of an identifier.
 
 ### 8.8 Building the AST
 

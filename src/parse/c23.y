@@ -47,7 +47,8 @@ void yyerror(YYLTYPE *, Parser *, const char *);
 %precedence ELSE
 %printer { if (@$) fputs(@$->text, yyo); } NAME NUMBER STRING_LITERAL CHARACTER ATTR_NAME ASSIGN_OP
 %destructor { pop(p); } save_context function_head
-%rule scoped(X): save_context X { pop(p); $$ = $2; } ;
+%rule scoped(X): save_context X[body] { pop(p); $$ = $body; } ;
+%rule grouped(X): '(' save_context X[body] ')' { pop(p); $$ = $body; } ;
 %rule opt(X): %empty { $$ = NULL; } | X ;
 %rule many(X): X | many(X) X { $$ = SEQ($1,$2); } ;
 %rule csv(X): X | csv(X) ',' X { $$ = SEQ($1,$3); } ;
@@ -67,7 +68,7 @@ void yyerror(YYLTYPE *, Parser *, const char *);
                      | B one_some(A,B,C) { $$ = SEQ($1,$2); }
                      | C one_some(A,B,C) { $$ = SEQ($1,$2); } ;
 %%
-unit: external_declaration | unit external_declaration ;
+unit: external_declaration+ ;
 external_declaration
     : function_head compound { pop(p); external(p,N("function",@1,$1,$2)); $$ = NULL; }
     | function_head many(old_decl) compound {
@@ -111,7 +112,7 @@ init: var_decl opt(value) { $$ = N("init",@1,$1,$2); }
         $$ = N("init",@1,attribute($1,SEQ(N("asm_name",@2,$4),$6)),$7);
     } ;
 td_init: typedef_decl opt(value) { $$ = N("init",@1,$1,$2); } ;
-value: '=' initializer { $$ = $2; } ;
+value: preceded('=', initializer) ;
 inferred
     : modifier inferred { $2->child->child = SEQ($1,$2->child->child); $$ = $2; }
     | modifier csv(inferred_init) ';' { $$ = N("decl",@1,N("specs",@1,$1),$2); }
@@ -185,19 +186,18 @@ enumeration
     | ENUM opt(attrs) enum_body { $$ = attribute(N("enum",@1,LEAF("empty",@1),$3),$2); }
     ;
 enum_body
-    : '{' csv(enumerator) opt_comma '}' { $$ = N("values",@1,$2); }
-    | ENUM_COLON enum_base '{' csv(enumerator) opt_comma '}' { $$ = SEQ($2,N("values",@3,$4)); } ;
+    : '{' csv(enumerator) ioption(',') '}' { $$ = N("values",@1,$2); }
+    | ENUM_COLON enum_base '{' csv(enumerator) ioption(',') '}' { $$ = SEQ($2,N("values",@3,$4)); } ;
 enum_base: one(enum_unique,qualifier) { $$ = N("specs",@1,$1); }
          | some(simple,qualifier) { $$ = N("specs",@1,$1); } ;
 enumerator
     : id opt(attrs) { $$ = attribute(N("enumerator",@1,declare(p,$1,false)),$2); }
     | id opt(attrs) '=' conditional { $$ = attribute(N("enumerator",@1,declare(p,$1,false),$4),$2); } ;
-opt_comma: %empty { $$ = NULL; } | ',' ;
 
 declarator: direct | pointer direct { $$ = indirect($1,$2); } ;
 direct
     : id opt(attrs) { $$ = attribute($1,$2); }
-    | '(' save_context declarator ')' { pop(p); $$ = $3; }
+    | grouped(declarator)
     | direct array opt(attrs) { $$ = attribute(N("array",@1,$1,$2),$3); }
     | direct '(' save_context csv(var) ')' {
         if (p->standard >= 23) error_at(p,@2,"identifier list removed in C23");
@@ -225,23 +225,18 @@ param
     | attrs specs param_decl { $$ = attribute(N("param",@1,$2,$3),$1); }
     | specs opt(abstract) { $$ = N("param",@1,$1,$2); }
     | attrs specs opt(abstract) { $$ = attribute(N("param",@1,$2,$3),$1); } ;
-param_decl: param_direct { $$ = declare(p,$1,false); }
-          | pointer param_direct { $$ = declare(p,indirect($1,$2),false); } ;
+param_decl: param_direct(id) { $$ = declare(p,$1,false); }
+          | pointer param_direct(id) { $$ = declare(p,indirect($1,$2),false); } ;
 /* Within parentheses, a typedef name starts an abstract parameter type. */
-inner_param: param_var | pointer param_direct { $$ = indirect($1,$2); } ;
-param_direct
-    : id opt(attrs) { $$ = attribute($1,$2); }
-    | '(' save_context inner_param ')' { pop(p); $$ = $3; }
-    | param_direct array opt(attrs) { $$ = attribute(N("array",@1,$1,$2),$3); }
-    | param_direct params opt(attrs) { $$ = attribute(N("func",@1,$1,$2),$3); } ;
-param_var
-    : var opt(attrs) { $$ = attribute($1,$2); }
-    | '(' save_context inner_param ')' { pop(p); $$ = $3; }
-    | param_var array opt(attrs) { $$ = attribute(N("array",@1,$1,$2),$3); }
-    | param_var params opt(attrs) { $$ = attribute(N("func",@1,$1,$2),$3); } ;
+inner_param: param_direct(var) | pointer param_direct(id) { $$ = indirect($1,$2); } ;
+%rule param_direct(Name)
+    : Name opt(attrs) { $$ = attribute($1,$2); }
+    | grouped(inner_param)
+    | param_direct(Name) array opt(attrs) { $$ = attribute(N("array",@1,$1,$2),$3); }
+    | param_direct(Name) params opt(attrs) { $$ = attribute(N("func",@1,$1,$2),$3); } ;
 abstract: pointer | abs_direct | pointer abs_direct { $$ = indirect($1,$2); } ;
 abs_direct
-    : '(' save_context abstract ')' { pop(p); $$ = $3; }
+    : grouped(abstract)
     | array opt(attrs) { $$ = attribute(N("array",@1,LEAF("empty",@1),$1),$2); }
     | params opt(attrs) { $$ = attribute(N("func",@1,LEAF("empty",@1),$1),$2); }
     | abs_direct array opt(attrs) { $$ = attribute(N("array",@1,$1,$2),$3); }
@@ -261,7 +256,7 @@ braced: '{' '}' {
         if (p->standard < 23) error_at(p,@1,"empty initializer requires C23");
         $$ = LEAF("list",@1);
     }
-      | '{' csv(element) opt_comma '}' { $$ = N("list",@1,$2); } ;
+      | '{' csv(element) ioption(',') '}' { $$ = N("list",@1,$2); } ;
 element: initializer
        | many(designator) '=' initializer { $$ = N("designated",@1,$1,$3); } ;
 designator: '[' conditional ']' { $$ = N("subscript",@1,$2); }
@@ -280,7 +275,7 @@ unlabeled
     | attrs expression ';' { $$ = attribute(N("expr",@1,$2),$1); }
     | assembly
     | control | attrs control { $$ = attribute($2,$1); } ;
-assembly: GNU_ASM opt(many(asm_qual)) '(' strings opt(asm_args) ')' ';' { $$ = N("asm",@1,$4,$5); } ;
+assembly: GNU_ASM asm_qual* '(' strings opt(asm_args) ')' ';' { $$ = N("asm",@1,$4,$5); } ;
 asm_qual: VOLATILE | INLINE ;
 asm_args: ':' opt(csv(asm_arg)) opt(asm_in) { $$ = SEQ(N("outputs",@1,$2),$3); }
         | COLONCOLON opt(csv(asm_arg)) opt(asm_clobber) { $$ = SEQ(N("inputs",@1,$2),$3); }
@@ -295,14 +290,17 @@ control: scoped(compound) | scoped(selection) | scoped(iteration)
     | BREAK ';' { $$ = LEAF("break",@1); }
     | RETURN opt(expression) ';' { $$ = N("return",@1,$2); } ;
 selection
-    : IF '(' expression ')' scoped(statement) ELSE scoped(statement) { $$ = N("if",@1,$3,$5,$7); }
-    | IF '(' expression ')' scoped(statement) %prec below_ELSE { $$ = N("if",@1,$3,$5); }
-    | SWITCH '(' expression ')' scoped(statement) { $$ = N("switch",@1,$3,$5); } ;
+    : "if"[keyword] '(' expression ')' scoped(statement)[yes] "else" scoped(statement)[no]
+        { $$ = N("if",@keyword,$expression,$yes,$no); }
+    | "if"[keyword] '(' expression ')' scoped(statement)[yes] %prec below_ELSE
+        { $$ = N("if",@keyword,$expression,$yes); }
+    | "switch"[keyword] '(' expression ')' scoped(statement)[body] { $$ = N("switch",@keyword,$expression,$body); } ;
 iteration
-    : WHILE '(' expression ')' scoped(statement) { $$ = N("while",@1,$3,$5); }
-    | DO scoped(statement) WHILE '(' expression ')' ';' { $$ = N("do",@1,$2,$5); }
-    | FOR '(' for_init for_expr ';' for_expr ')' scoped(statement) { $$ = N("for",@1,$3,$4,$6,$8); } ;
-for_init: declaration | for_expr ';' ;
+    : "while"[keyword] '(' expression ')' scoped(statement)[body] { $$ = N("while",@keyword,$expression,$body); }
+    | "do"[keyword] scoped(statement)[body] "while" '(' expression ')' ';' { $$ = N("do",@keyword,$body,$expression); }
+    | "for"[keyword] '(' for_init for_expr[test] ';' for_expr[step] ')' scoped(statement)[body]
+        { $$ = N("for",@keyword,$for_init,$test,$step,$body); } ;
+for_init: declaration | terminated(for_expr, ';') ;
 for_expr: %empty { $$ = LEAF("empty",@0); } | expression ;
 
 primary
@@ -315,7 +313,7 @@ primary
     | TRUE { $$ = LEAF("true",@1); }
     | FALSE { $$ = LEAF("false",@1); }
     | NULLPTR { $$ = LEAF("nullptr",@1); }
-    | '(' expression ')' { $$ = $2; }
+    | delimited('(', expression, ')')
     | '(' scoped(compound) ')' {
         if (!p->gnu) error_at(p,@1,"statement expression requires GNU mode");
         $$ = N("stmt_expr",@1,$2);

@@ -80,14 +80,20 @@ static uint64_t to_float(uint64_t *a, int bits, int negative, int fraction) {
     return sign | (((uint64_t)(exponent + bias) << fraction) + significand);
 }
 
-static void from_float(uint64_t *out, int bits, uint64_t value, int fraction) {
+static int from_float(uint64_t *out, int width, uint64_t value, int fraction) {
+    int bits = precision(width);
+    int negative = bit_at(&value, fraction == 52 ? 63 : 31);
     int bias = fraction == 52 ? 1023 : 127;
     int exponent = ((value >> fraction) & (2 * bias + 1)) - bias;
-    if (exponent < 0 || exponent >= bits) return;
+    if (exponent < 0) return 1;
+    if (exponent > bias || exponent >= bits || (negative && width > 0)) return 0;
+    if (width < 0 && exponent == bits - 1 &&
+        (!negative || (value & (((uint64_t)1 << fraction) - 1)))) return 0;
     set_bit(out, exponent);
     for (int j = 1; j <= fraction && j <= exponent; j++)
         if (bit_at(&value, fraction - j)) set_bit(out, exponent - j);
-    if (bit_at(&value, fraction == 52 ? 63 : 31)) negate(out, (bits + 63) / 64);
+    if (negative) negate(out, (bits + 63) / 64);
+    return 1;
 }
 
 int __lrcc_wide(uint64_t *out, int width, const uint64_t *lhs, int source,
@@ -119,9 +125,9 @@ int __lrcc_wide(uint64_t *out, int width, const uint64_t *lhs, int source,
     }
     memset(out, 0, n * 8);
     if (op == W_CAST) memcpy(out, a, n * 8);
-    else if (op == W_FROM_FLOAT || op == W_FROM_DOUBLE)
-        from_float(out, bits, *lhs, op == W_FROM_FLOAT ? 23 : 52);
-    else if (op == W_ADD || op == W_SUB) add(out, a, b, n, op == W_SUB);
+    else if (op == W_FROM_FLOAT || op == W_FROM_DOUBLE) {
+        if (!from_float(out, width, *lhs, op == W_FROM_FLOAT ? 23 : 52)) return 0;
+    } else if (op == W_ADD || op == W_SUB) add(out, a, b, n, op == W_SUB);
     else if (op == W_NEG) {
         memcpy(out, a, n * 8);
         negate(out, n);

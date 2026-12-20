@@ -10,3 +10,7 @@ static S bad_neg = -(S)0x10000000000000000uwb; // expected-error {{initializer i
 static S bad_div = (S)0x10000000000000000uwb / -1; // expected-error {{initializer is not a constant expression}}
 static S bad_left = (S)1 << 64; // expected-error {{initializer is not a constant expression}}
 static _BitInt(5) bad_narrow = 15wb + 15wb; // expected-error {{initializer is not a constant expression}}
+static S huge = 0x1p200; // expected-error {{initializer is not a constant expression}}
+static S positive = 0x1p64; // expected-error {{initializer is not a constant expression}}
+static S negative = -0x1.01p64; // expected-error {{initializer is not a constant expression}}
+static unsigned _BitInt(65) under = -1.0; // expected-error {{initializer is not a constant expression}}

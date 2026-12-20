@@ -355,13 +355,13 @@ static int expr(Function *f, Node *n) {
     Type *tx = type(a), *ty = type(b);
     bool xp = tx->kind == PTR_T || tx->kind == ARRAY_T;
     bool yp = ty->kind == PTR_T || ty->kind == ARRAY_T;
+    if (xp && ty->bits > 64) y = convert(f, y, ty, &long_type);
+    if (yp && tx->bits > 64) x = convert(f, x, tx, &long_type);
     if (!strcmp(op, "+") || !strcmp(op, "-")) {
         if (xp && yp) {
             int diff = emit(f, "-", &long_type, x, y)->dest;
             return emit(f, "/", &long_type, diff, byte_size(f, tx->base))->dest;
         }
-        if (xp && ty->bits > 64) y = convert(f, y, ty, &long_type);
-        if (yp && tx->bits > 64) x = convert(f, x, tx, &long_type);
         if (xp) y = scale(f, y, tx->base);
         if (yp) x = scale(f, x, ty->base);
     }

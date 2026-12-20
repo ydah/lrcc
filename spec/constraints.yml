@@ -383,7 +383,11 @@
   invalid: tests/sema/tag.c
 - paragraph: 6.7.3.5p2
   summary: Atomic type specifiers require atomic support
-  functional: tests/run/atomic.c
+  diagnostic: atomic type specifier requires atomic support
+  valid: tests/run/atomic.c
+  invalid: tests/constraints/no-atomics.c
+  invalid_flags: [-fno-atomics]
+  functional: tests/run/stdatomic.c
 - paragraph: 6.7.3.5p3
   summary: Eligible operand types for atomic specifiers
   diagnostic: invalid atomic type
@@ -401,6 +405,10 @@
   invalid: tests/sema/specifiers.c
 - paragraph: 6.7.4.1p3
   summary: Atomic qualifier requires atomic support
+  diagnostic: atomic qualifier requires atomic support
+  valid: tests/run/atomic.c
+  invalid: tests/constraints/no-atomics.c
+  invalid_flags: [-fno-atomics]
   functional: tests/run/atomic.c
 - paragraph: 6.7.4.1p4
   summary: No atomic qualification of functions or arrays

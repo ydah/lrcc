@@ -370,6 +370,7 @@ void init_macros(PP *pp) {
         builtin(pp, "__STDC_EMBED_NOT_FOUND__", "0");
     }
     if (!pp->p->gnu) builtin(pp, "__STRICT_ANSI__", "1");
+    if (pp->p->no_atomics) builtin(pp, "__STDC_NO_ATOMICS__", "1");
     builtin(pp, "__STDC_HOSTED__", pp->p->freestanding ? "0" : "1");
     time_t now = time(NULL);
     struct tm *tm = localtime(&now);

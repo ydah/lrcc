@@ -20,9 +20,9 @@ functional = []
 checks = []
 constraints.each do |row|
   id = row.fetch("paragraph")
+  functional << row["functional"] if row["functional"]
   if row.slice("valid", "invalid", "diagnostic").empty?
     gaps << "#{id} #{row.fetch('summary')}"
-    functional << row["functional"] if row["functional"]
     next
   end
   good, bad, diagnostic = row.fetch_values("valid", "invalid", "diagnostic")
@@ -30,7 +30,7 @@ constraints.each do |row|
     problems << id
     next
   end
-  checks << ["-S", "-o", File::NULL, good] << ["-verify", bad]
+  checks << ["-S", "-o", File::NULL, good] << ["-verify", *row["invalid_flags"], bad]
 end
 
 abort "Missing diagnostic or test links\n#{problems.join("\n")}" unless problems.empty?
@@ -51,6 +51,6 @@ features.group_by { |f| f["status"] }.each do |status, rows|
   rows.each { |row| puts "    #{row['feature']}" } unless status == "implemented"
 end
 puts "N3220 paragraphs with a passing diagnostic and valid example: #{ids.size - gaps.size}/#{ids.size}"
-puts "Functional checks without a diagnostic pair: #{functional.size}"
+puts "Paragraphs with additional runtime checks: #{functional.size}"
 puts "Missing test pairs: #{gaps.size}", gaps
 exit 1 if strict && !gaps.empty?

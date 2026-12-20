@@ -182,6 +182,7 @@ int main(int argc, char **argv) {
         else if (!strcmp(arg, "-fdump-ir")) options.dump_ir = true;
         else if (!strcmp(arg, "--trace-ctx")) options.trace_ctx = true;
         else if (!strcmp(arg, "-ffreestanding")) options.freestanding = true;
+        else if (!strcmp(arg, "-fno-atomics")) options.no_atomics = true;
         else if (!strcmp(arg, "-nostdinc")) options.nostdinc = true;
         else if (!strcmp(arg, "-g")) options.debug = true;
         else if (!strcmp(arg, "-O0") || !strcmp(arg, "-O1")) options.optimize = arg[2] == '1';
@@ -267,7 +268,7 @@ int main(int argc, char **argv) {
     if (linking) {
         char *exe = temporary(".out");
         link[nlink++] = join(options.include_dir, "/../liblrcc.a");
-        if (!options.darwin) link[nlink++] = "-latomic";
+        if (!options.darwin && !options.no_atomics) link[nlink++] = "-latomic";
         if (math) link[nlink++] = "-lm";
         link[nlink++] = "-o";
         link[nlink++] = exe;

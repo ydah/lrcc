@@ -77,6 +77,11 @@ static Type *bitint(Function *f, Node *n, int64_t bits, bool unsig) {
 }
 
 static Type *atomic_type(Function *f, Node *n, Type *base) {
+    if (f->p->no_atomics) {
+        error_at(f->p, n->tok, n->child ? "atomic type specifier requires atomic support" :
+                                          "atomic qualifier requires atomic support");
+        return base;
+    }
     if (!base->size || base->kind == ARRAY_T || base->kind == OPAQUE_T ||
         (n->child && is(n, "_Atomic") && base->nonatomic)) {
         error_at(f->p, n->tok, "invalid atomic type");

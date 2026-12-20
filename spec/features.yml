@@ -12,16 +12,20 @@
 - feature: "Standard attribute semantics (deprecated, fallthrough, maybe_unused, nodiscard, noreturn, unsequenced, reproducible)"
   area: Semantics
   phase: P7
-  status: pending
+  status: partial
+  test: tests/run/attributes.c
+  additional_tests: [tests/sema/attributes.c]
 - feature: "Support for duplicate attributes"
   area: Semantics
   phase: P7
-  status: pending
+  status: implemented
+  test: tests/run/attributes.c
 - feature: "Type inference with `auto`"
   area: Syntax (P2), semantics
   phase: P7
   status: partial
   test: tests/run/c23.c
+  additional_tests: [tests/run/specifiers.c, tests/sema/specifiers.c]
 - feature: "`constexpr` objects"
   area: Semantics, constant evaluation
   phase: P7
@@ -42,6 +46,7 @@
   phase: P5 (up to 64 bits), P7 (all widths)
   status: partial
   test: tests/run/bitint.c
+  additional_tests: [tests/run/bitint_wide.c, tests/run/constant_range.c, tests/sema/bitint.c, tests/sema/overflow.c]
 - feature: "Binary constants with `0b`"
   area: Lexical filter
   phase: P4
@@ -57,6 +62,7 @@
   phase: P4
   status: partial
   test: tests/pp/test.rb
+  additional_tests: [tests/run/literals.c, tests/sema/literals.c]
 - feature: "Identifiers based on UAX #31"
   area: PP, tools/gen_unicode.rb
   phase: P7
@@ -100,7 +106,9 @@
 - feature: "Improved tag compatibility"
   area: Semantics
   phase: P7
-  status: pending
+  status: partial
+  test: tests/run/tag.c
+  additional_tests: [tests/sema/tag.c]
 - feature: "Single-argument `static_assert`"
   area: Syntax (P2), semantics
   phase: P4
@@ -118,7 +126,9 @@
 - feature: "Mandatory support for variably modified types"
   area: Semantics, IR
   phase: P5
-  status: pending
+  status: partial
+  test: tests/run/vla.c
+  additional_tests: [tests/sema/vla.c, tests/run/atomic-wide.c]
 - feature: "`#elifdef`, `#elifndef`, `#warning`"
   area: PP
   phase: P3
@@ -129,6 +139,7 @@
   phase: P3 (performance improvements in P9)
   status: partial
   test: tests/pp/test.rb
+  additional_tests: [tests/run/directives.c]
 - feature: "`__has_include`, `__has_c_attribute`"
   area: PP
   phase: P3

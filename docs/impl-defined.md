@@ -22,3 +22,23 @@ It then follows the same search order as `#include <file>`.
 5. Directories specified by `-idirafter`
 
 `-nostdinc` skips steps 3 and 4.
+
+## Bit-precise integers and bit-fields
+
+`BITINT_MAXWIDTH` is 4096.
+For `_BitInt(N)` types wider than 64 bits, lrcc rounds the storage size up to a multiple of 64 bits and aligns it to 8 bytes.
+It stores the least significant 64-bit word first.
+Function calls pass values from 65 through 128 bits in two integer registers when available and use memory for larger values or when registers run out.
+
+Integer bit-fields start at the least significant bit.
+Plain `int` bit-fields are signed.
+lrcc diagnoses bit-fields with atomic types or types that require more than 8 bytes of storage.
+
+## Atomic operations and alignment
+
+Atomic operations on 1, 2, 4, or 8 bytes use x86-64 instructions.
+Other sizes use generic atomic functions.
+On Linux, lrcc adds `-latomic` when linking.
+lrcc strengthens explicit memory orders to `memory_order_seq_cst` and uses strong compare-and-exchange for weak operations.
+
+The maximum alignment supported by `alignas` is 16 bytes.

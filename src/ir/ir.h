@@ -55,7 +55,7 @@ typedef struct Object {
     Type *type;
     int depth, slot, alignment;
     bool tag, fixed_base, alias, defined, local, readonly, tentative, constant, enumerator;
-    bool tls, external_definition;
+    bool tls, external_definition, volatile_access;
     Token *inline_violation;
     int64_t value;
     unsigned char *bytes;
@@ -145,7 +145,7 @@ void check_declaration_attributes(Parser *, Node *, Type *);
 void emit_extended(FILE *, Inst *);
 void emit_float_op(FILE *, Inst *);
 void emit_float_cast(FILE *, Inst *);
-void fold_constants(Function *);
+void optimize(Function *);
 void lower(Function *, Node *params, Node *body);
 void emit_x86(Function *);
 void emit_object(Parser *, Object *);

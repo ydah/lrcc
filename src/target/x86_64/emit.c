@@ -189,6 +189,11 @@ static void instruction(Function *f, Inst *i, Arguments *params) {
     if (i->b) fprintf(out, "\tmovq -%d(%%rbp), %%rcx\n", i->b * 8);
     if (!strcmp(op, "const")) {
         fprintf(out, "\tmovabsq $%" PRId64 ", %%rax\n", i->imm);
+    } else if (!strcmp(op, "incoming")) {
+        fprintf(out, "\tmovq %%rax, -%d(%%rbp)\n", (int)i->imm * 8);
+        return;
+    } else if (!strcmp(op, "phi")) {
+        fprintf(out, "\tmovq -%d(%%rbp), %%rax\n", i->result_slot * 8);
     } else if (!strcmp(op, "wide")) {
         emit_wide(f, i);
     } else if (!strcmp(op, "ret")) {

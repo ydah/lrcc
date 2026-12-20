@@ -468,6 +468,15 @@ static Object *bind(Function *f, Node *d, Type *t, Node *specs, bool definition)
     }
     o->type = t;
     o->tls = tls;
+    for (Node *s = specs->child; s; s = s->next) {
+        Object *alias = is(s, "typename") ? lookup(f, s) : NULL;
+        if (is(s, "volatile") || is(s, "typeof") || (alias && alias->volatile_access))
+            o->volatile_access = true;
+    }
+    for (Node *part = d; part; part = part->child)
+        if (is(part, "ptr"))
+            for (Node *q = part->attrs; q; q = q->next)
+                if (is(q, "volatile")) o->volatile_access = true;
     if (t->kind == FUNC_T && (!has(specs, "inline") || has(specs, "extern")))
         o->external_definition = true;
     o->defined |= definition;

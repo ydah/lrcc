@@ -31,6 +31,12 @@ static int local(Function *f, int slot) {
     return i->dest;
 }
 
+static int variable(Function *f, int slot, Type *t) {
+    int address = local(f, slot);
+    f->last->from = t;
+    return address;
+}
+
 static int temporary(Function *f, Type *t) {
     f->slots += indirect(t) ? (t->size + 7) / 8 : 1;
     if (t->align == 16) f->slots += f->slots % 2;
@@ -212,7 +218,7 @@ static int atomic_builtin(Function *f, Node *n) {
 
 static int initialize_local(Function *f, Node *d, Node *initializer) {
     Object *o = sem(d)->obj;
-    int addr = local(f, o->slot);
+    int addr = variable(f, o->slot, o->volatile_access ? NULL : o->type);
     if (is(initializer, "list") || o->type->kind == ARRAY_T)
         emit(f, "zero", NULL, addr, 0)->imm = o->type->size;
     for (Init *i = sem(d)->init; i; i = i->next) {
@@ -232,7 +238,7 @@ static int address(Function *f, Node *n) {
     if (is(n, "id") || is(n, "string")) {
         Object *obj = sem(n)->obj;
         if (obj->type->bound) return obj->slot;
-        if (obj->slot) return local(f, obj->slot);
+        if (obj->slot) return variable(f, obj->slot, obj->volatile_access ? NULL : obj->type);
         Inst *i = emit(f, obj->tls ? "tls" : obj->local ? "symbol" : "global", &long_type, 0, 0);
         i->name = obj->symbol ? obj->symbol : obj->name;
         return i->dest;
@@ -255,7 +261,7 @@ static int conditional(Function *f, Node *n) {
     Node *a = n->child, *b = a->next;
     Type *t = type(n);
     int no = ++f->labels, end = ++f->labels;
-    int slot = local(f, temporary(f, t));
+    int slot = variable(f, temporary(f, t), t);
     bool logical = !is(n, "?:");
     branch(f, is(n, "||") ? "jnz" : "jz", condition(f, a), no);
     int yes = converted(f, b, logical ? &bool_type : t);
@@ -534,7 +540,7 @@ void lower(Function *f, Node *params, Node *body) {
     }
     stmt(f, body);
     if (!f->last || strcmp(f->last->op, "ret")) emit(f, "ret", NULL, 0, 0);
-    if (f->p->optimize) fold_constants(f);
+    if (f->p->optimize) optimize(f);
     if (f->p->dump_ir) dump(f);
     else emit_x86(f);
 }

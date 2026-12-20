@@ -370,13 +370,17 @@ static Object *bind(Function *f, Node *d, Type *t, Node *specs, bool definition)
     return o;
 }
 
-static Type *promote(Type *t) { return t->size < 4 && !t->bits ? &int_type : t; }
+static Type *promote(Type *t, Node *operand) {
+    Member *field = sem(operand)->field;
+    if (t->bits) return t;
+    if (field && field->width <= 32)
+        return field->width == 32 && t->unsig ? &uint_type : &int_type;
+    return t->size < 4 ? &int_type : t;
+}
 
 static Type *common(Type *x, Type *y) {
     if (x->kind == FLOAT_T || y->kind == FLOAT_T)
         return x == &double_type || y == &double_type ? &double_type : &float_type;
-    x = promote(x);
-    y = promote(y);
     if (x->bits || y->bits) {
         int a = x->bits ? x->bits : x->size * 8;
         int b = y->bits ? y->bits : y->size * 8;
@@ -922,13 +926,13 @@ static Type *expr(Function *f, Node *n) {
         Type *t = value(f, a);
         if (t->kind == RECORD_T) error_at(p, n->tok, "invalid record operand");
         if (t->kind == FLOAT_T && is(n, "~")) error_at(p, n->tok, "invalid operand for ~");
-        if (!is(n, "!")) s->type = promote(t);
+        if (!is(n, "!")) s->type = promote(t, a);
     } else if (is(n, "?:")) {
         value(f, a);
         Type *x = value(f, b);
         Type *y = value(f, b->next);
         check_record(p, n, x, y);
-        s->type = x->kind == RECORD_T ? x : common(x, y);
+        s->type = x->kind == RECORD_T ? x : common(promote(x, b), promote(y, b->next));
     } else if (one_of(n->kind, "= += -= *= /= %= <<= >>= &= ^= |= , + - * / % & | ^ << >> == != < <= > >= && ||")) {
         Type *x = value(f, a);
         Type *y = value(f, b);
@@ -949,12 +953,12 @@ static Type *expr(Function *f, Node *n) {
         if ((x->kind == FLOAT_T || y->kind == FLOAT_T) &&
             one_of(n->kind, "% %= & &= | |= ^ ^= << <<= >> >>="))
             error_at(p, n->tok, "invalid operands for floating-point operation");
-        s->op_type = one_of(n->kind, "<<= >>=") ? promote(x) : common(x, y);
+        s->op_type = one_of(n->kind, "<< >> <<= >>=") ? promote(x, a) :
+                     common(promote(x, a), promote(y, b));
         if (one_of(n->kind, "= += -= *= /= %= <<= >>= &= ^= |=")) {
             modifiable(p, a);
             s->type = x;
         } else if (is(n, ",")) s->type = y;
-        else if (is(n, "<<") || is(n, ">>")) s->type = s->op_type = promote(x);
         else if (is(n, "-") && x->kind == PTR_T && y->kind == PTR_T) s->type = &long_type;
         else if (!one_of(n->kind, "== != < <= > >= && ||")) s->type = s->op_type;
     } else unsupported(p, n);
@@ -1303,7 +1307,7 @@ static void check(Function *f, Node *n, bool loop) {
         Sem *outer = f->current_switch;
         Sem *s = f->current_switch = annotate(f, n);
         s->scope = f->scope;
-        s->type = promote(value(f, a));
+        s->type = promote(value(f, a), a);
         if (s->type->kind != INT_T) error_at(p, n->tok, "switch requires an integer");
         check(f, b, loop);
         f->current_switch = outer;

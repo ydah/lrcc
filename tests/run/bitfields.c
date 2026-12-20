@@ -14,6 +14,7 @@ int main(void) {
     if (initial.a != f.a || f.b != -5 || initial.b != -5 || f.c != initial.c) return 1;
     if (f.e != initial.e || f.e != (1UL << 62)) return 2;
     if (f.d++ != 7 || f.d || (f.a = 19) != 3) return 3;
+    if (f.a - 4 >= 0 || ~f.a != -4L) return 4;
     f.b += 6;
     return f.before + f.a + f.b + f.c + (initial.a + initial.d - 4);
 }

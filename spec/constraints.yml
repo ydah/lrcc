@@ -255,10 +255,19 @@
   invalid: tests/sema/types.c
 - paragraph: 6.7.2p2
   summary: Permitted combinations of storage classes
+  diagnostic: invalid storage class
+  valid: tests/run/specifiers.c
+  invalid: tests/sema/specifiers.c
 - paragraph: 6.7.2p3
   summary: Consistent thread_local declarations and block scope restrictions
+  diagnostic: inconsistent thread_local
+  valid: tests/run/specifiers.c
+  invalid: tests/sema/specifiers.c
 - paragraph: 6.7.2p4
   summary: Function and file-scope restrictions on thread_local and auto
+  diagnostic: auto requires type inference
+  valid: tests/run/specifiers.c
+  invalid: tests/sema/specifiers.c
 - paragraph: 6.7.2p5
   summary: Required initializer, exact values and eligible types for constexpr
   diagnostic: requires an initializer
@@ -271,8 +280,14 @@
   invalid: tests/sema/declarations.c
 - paragraph: 6.7.3.1p2
   summary: Required and permitted type specifier combinations
+  diagnostic: invalid type specifiers
+  valid: tests/run/specifiers.c
+  invalid: tests/sema/specifiers.c
 - paragraph: 6.7.3.1p3
   summary: Conditional support for complex and decimal floating types
+  diagnostic: _Decimal64
+  valid: tests/run/specifiers.c
+  invalid: tests/sema/specifiers.c
 - paragraph: 6.7.3.1p4
   summary: Integer constant width and range of _BitInt
   diagnostic: invalid _BitInt width
@@ -362,6 +377,9 @@
   invalid: tests/sema/tag.c
 - paragraph: 6.7.4.1p2
   summary: Eligible pointer or array types for restrict
+  diagnostic: invalid restrict qualification
+  valid: tests/run/specifiers.c
+  invalid: tests/sema/specifiers.c
 - paragraph: 6.7.4.1p3
   summary: Atomic qualifier requires atomic support
 - paragraph: 6.7.4.1p4
@@ -371,10 +389,19 @@
   invalid: tests/sema/atomic.c
 - paragraph: 6.7.5p2
   summary: Function specifiers apply only to declared functions
+  diagnostic: function specifier on a non-function
+  valid: tests/run/specifiers.c
+  invalid: tests/sema/specifiers.c
 - paragraph: 6.7.5p3
   summary: Linkage and static storage restrictions in external inline definitions
+  diagnostic: external inline definition
+  valid: tests/run/specifiers.c
+  invalid: tests/sema/specifiers.c
 - paragraph: 6.7.5p4
   summary: No function specifier on hosted main
+  diagnostic: function specifier on main
+  valid: tests/run/specifiers.c
+  invalid: tests/sema/specifiers.c
 - paragraph: 6.7.6p2
   summary: Permitted contexts for alignment specifiers
 - paragraph: 6.7.6p3
@@ -400,6 +427,9 @@
   invalid: tests/sema/declarations.c
 - paragraph: 6.7.7.4p2
   summary: Only register storage class on parameters
+  diagnostic: invalid parameter storage class
+  valid: tests/run/specifiers.c
+  invalid: tests/sema/specifiers.c
 - paragraph: 6.7.7.4p3
   summary: Adjusted parameter types in definitions must be complete
   diagnostic: object has incomplete type
@@ -412,6 +442,9 @@
   invalid: tests/sema/vla.c
 - paragraph: 6.7.10p1
   summary: Inference requires auto
+  diagnostic: type inference requires auto
+  valid: tests/run/specifiers.c
+  invalid: tests/sema/specifiers.c
 - paragraph: 6.7.11p3
   summary: Initializers cannot exceed the target object
   diagnostic: excess initializer
@@ -429,6 +462,9 @@
   invalid: tests/sema/static.c
 - paragraph: 6.7.11p6
   summary: No initializer for block-scope declarations with linkage
+  diagnostic: block-scope extern cannot have an initializer
+  valid: tests/run/specifiers.c
+  invalid: tests/sema/specifiers.c
 - paragraph: 6.7.11p7
   summary: Array designator requires constant integer index
   diagnostic: expected an integer constant expression
@@ -519,6 +555,9 @@
   invalid: tests/sema/return.c
 - paragraph: 6.9.1p2
   summary: External declaration restrictions on register and auto
+  diagnostic: register at file scope
+  valid: tests/run/specifiers.c
+  invalid: tests/sema/specifiers.c
 - paragraph: 6.9.1p3
   summary: Definition count for identifiers with internal linkage
   diagnostic: redefinition
@@ -526,6 +565,9 @@
   invalid: tests/sema/declarations.c
 - paragraph: 6.9.2p2
   summary: Function definition requires a function declarator
+  diagnostic: expected a function declarator
+  valid: tests/run/specifiers.c
+  invalid: tests/sema/specifiers.c
 - paragraph: 6.9.2p3
   summary: Void or complete non-array return type
   diagnostic: invalid function return type
@@ -533,6 +575,9 @@
   invalid: tests/sema/declarations.c
 - paragraph: 6.9.2p4
   summary: Permitted storage classes on function definitions
+  diagnostic: invalid function storage class
+  valid: tests/run/specifiers.c
+  invalid: tests/sema/specifiers.c
 - paragraph: 6.9.2p5
   summary: Sole void parameter must be unnamed
   diagnostic: void must be the only unnamed parameter

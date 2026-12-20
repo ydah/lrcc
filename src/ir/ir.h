@@ -52,6 +52,8 @@ typedef struct Object {
     Type *type;
     int depth, slot;
     bool tag, fixed_base, alias, defined, local, readonly, tentative, constant, enumerator;
+    bool tls, external_definition;
+    Token *inline_violation;
     int64_t value;
     unsigned char *bytes;
     Reloc *relocs;
@@ -128,7 +130,7 @@ typedef struct {
     bool local, variadic, prototype;
     VMScope *scope, *break_scope, *continue_scope;
     Type *result, **params;
-    Object *objects;
+    Object *objects, *inline_fn;
     Label *named_labels;
     Sem *current_switch;
     int slots, depth, labels, next_break, next_continue, sret;

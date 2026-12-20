@@ -87,6 +87,51 @@ static Type *atomic_type(Function *f, Node *n, Type *base) {
     return t;
 }
 
+static bool thread_storage(Node *spec) {
+    return has(spec, "thread_local") || has(spec, "_Thread_local");
+}
+
+static bool inferred(Node *spec) {
+    for (Node *s = spec->child; s; s = s->next)
+        if (!is(s, "auto") && !is(s, "static") && !is(s, "extern") && !is(s, "register") &&
+            !is(s, "thread_local") && !is(s, "_Thread_local") && !is(s, "constexpr") &&
+            !is(s, "const") && !is(s, "volatile") && !is(s, "restrict") && !is(s, "alignas") &&
+            !(is(s, "_Atomic") && !s->child)) return false;
+    return true;
+}
+
+static void check_specifiers(Function *f, Node *spec) {
+    int signs = 0, lengths = 0, ints = 0, chars = 0, floats = 0, doubles = 0;
+    int ordinary = 0, tls = 0, automatic = 0, constant = 0;
+    for (Node *s = spec->child; s; s = s->next) {
+        if (is(s, "unsigned") || is(s, "signed")) signs++;
+        if (is(s, "char") || is(s, "_BitInt")) chars++;
+        if (is(s, "short") || is(s, "long")) lengths++;
+        if (is(s, "int")) ints++;
+        if (is(s, "float")) floats++;
+        if (is(s, "double")) doubles++;
+        if (is(s, "_Complex")) unsupported(f->p, s);
+        if (is(s, "typedef") || is(s, "static") || is(s, "extern") || is(s, "register")) ordinary++;
+        if (is(s, "thread_local") || is(s, "_Thread_local")) tls++;
+        if (is(s, "auto")) automatic++;
+        if (is(s, "constexpr")) constant++;
+    }
+    bool short_type = has(spec, "short");
+    if (signs > 1 || ints > 1 || lengths > (short_type ? 1 : 2) ||
+        chars + floats + doubles > 1 || (chars && (ints || lengths)) ||
+        ((floats || doubles) && (signs || ints || short_type || lengths > doubles)))
+        error_at(f->p, spec->tok, "invalid type specifiers");
+    if (ordinary > 1 || automatic > 1 || tls + constant > 1 ||
+        (has(spec, "typedef") && (automatic || tls || constant)) ||
+        (tls && has(spec, "register")) || (constant && has(spec, "extern")))
+        error_at(f->p, spec->tok, "invalid storage class");
+    if (f->prototype && (automatic || tls || constant || (ordinary && !has(spec, "register"))))
+        error_at(f->p, spec->tok, "invalid parameter storage class");
+    if (!automatic && inferred(spec)) error_at(f->p, spec->tok, "type inference requires auto");
+    if (automatic && (!f->depth || ordinary || tls || constant) && !inferred(spec))
+        error_at(f->p, spec->tok, "auto requires type inference");
+}
+
 static Type *specifier_type(Function *f, Node *specs) {
     int size = 4;
     bool unsig = has(specs, "unsigned");
@@ -123,7 +168,8 @@ static Type *specifier_type(Function *f, Node *specs) {
                    !is(s, "const") && !is(s, "volatile") && !is(s, "restrict") &&
                    !is(s, "typedef") && !is(s, "extern") && !is(s, "inline") &&
                    !is(s, "static") && !is(s, "auto") && !is(s, "register") &&
-                   !is(s, "constexpr"))
+                   !is(s, "constexpr") && !is(s, "noreturn") && !is(s, "alignas") &&
+                   !is(s, "thread_local") && !is(s, "_Thread_local") && !is(s, "_Complex"))
             unsupported(f->p, s);
     }
     if (size == 8) return unsig ? &ulong_type : &long_type;
@@ -165,7 +211,14 @@ static Type *wide_number(Function *f, Node *n, Sem *s, const char *digits, const
 }
 
 static Type *base_type(Function *f, Node *specs) {
+    check_specifiers(f, specs);
     Type *t = specifier_type(f, specs);
+    if (has(specs, "restrict")) {
+        Type *u = t;
+        while (u->kind == ARRAY_T) u = u->base;
+        if (u->kind != PTR_T || u->base->kind == FUNC_T)
+            error_at(f->p, specs->tok, "invalid restrict qualification");
+    }
     for (Node *s = specs->child; s; s = s->next)
         if (is(s, "_Atomic")) return atomic_type(f, s, t);
     return t;
@@ -280,6 +333,8 @@ static Type *declarator(Function *f, Node *d, Type *t, Node **id) {
             t = pointer(f, t);
             for (Node *q = d->attrs; q; q = q->next)
                 if (is(q, "_Atomic")) t = atomic_type(f, q, t);
+                else if (is(q, "restrict") && t->base->kind == FUNC_T)
+                    error_at(f->p, q->tok, "invalid restrict qualification");
         } else if (is(d, "func")) {
             if (t->kind == ARRAY_T || t->kind == FUNC_T)
                 error_at(f->p, d->tok, "invalid function return type");
@@ -348,8 +403,25 @@ static Object *bind(Function *f, Node *d, Type *t, Node *specs, bool definition)
         unsupported(f->p, d);
         return NULL;
     }
+    bool tls = thread_storage(specs);
+    if (has(specs, "inline") || has(specs, "noreturn")) {
+        if (t->kind != FUNC_T || has(specs, "typedef"))
+            error_at(f->p, id->tok, "function specifier on a non-function");
+        else if (!f->p->freestanding && !strcmp(id->tok->text, "main"))
+            error_at(f->p, id->tok, "function specifier on main");
+    }
+    if (t->kind == FUNC_T && (tls || has(specs, "register") || has(specs, "auto") ||
+                             has(specs, "constexpr")))
+        error_at(f->p, id->tok, "invalid function storage class");
+    else if (!f->depth && has(specs, "register"))
+        error_at(f->p, id->tok, "register at file scope");
+    else if (tls && f->depth && !has(specs, "static") && !has(specs, "extern"))
+        error_at(f->p, id->tok, "thread_local requires static or extern");
+    else if (tls && (!has(specs, "extern") || definition))
+        error_at(f->p, id->tok, "unsupported thread_local definition");
     Object *o = lookup(f, id);
     if (o && o->depth == f->depth) {
+        if (o->tls != tls) error_at(f->p, id->tok, "inconsistent thread_local");
         if (f->depth || (o->defined && definition))
             error_at(f->p, id->tok, "redefinition of '%s'", o->name);
         else if (!compatible(o->type, t))
@@ -363,14 +435,17 @@ static Object *bind(Function *f, Node *d, Type *t, Node *specs, bool definition)
         f->objects = o;
     }
     o->type = t;
+    o->tls = tls;
+    if (t->kind == FUNC_T && (!has(specs, "inline") || has(specs, "extern")))
+        o->external_definition = true;
     o->defined |= definition;
     o->local |= has(specs, "static");
     o->alias = has(specs, "typedef");
     Type *element = t;
     while (element->kind == ARRAY_T) element = element->base;
     o->readonly = has(specs, "constexpr") || (has(specs, "const") && element->kind != PTR_T);
-    if (f->depth && !o->alias && t->kind != FUNC_T && has(specs, "extern"))
-        unsupported(f->p, d);
+    if (f->inline_fn && f->depth && o->local && !o->readonly && t->kind != FUNC_T)
+        f->inline_fn->inline_violation = id->tok;
     annotate(f, d)->obj = o;
     return o;
 }
@@ -873,6 +948,9 @@ static Type *expr(Function *f, Node *n) {
         s->obj = lookup(f, n);
         if (!s->obj) error_at(p, n->tok, "undeclared identifier '%s'", n->tok->text);
         else {
+            if (s->obj->tls) error_at(p, n->tok, "unsupported thread_local access");
+            if (f->inline_fn && !s->obj->depth && s->obj->local)
+                f->inline_fn->inline_violation = n->tok;
             s->type = s->obj->type;
             s->lvalue = s->type->kind != FUNC_T && !s->obj->enumerator;
             s->value = s->obj->value;
@@ -1166,6 +1244,10 @@ static void declaration(Function *f, Node *n) {
         if (!is(init, "init") || !d) { unsupported(f->p, init); continue; }
         Object *o = bind(f, d, t, specs, d->next != NULL);
         if (!o || o->type->kind == FUNC_T) continue;
+        if (f->depth && has(specs, "extern")) {
+            if (d->next) error_at(f->p, d->tok, "block-scope extern cannot have an initializer");
+            continue;
+        }
         if (variably_modified(o->type)) {
             VMScope *scope = alloc_mem(&f->p->function, sizeof(VMScope));
             scope->parent = f->scope;
@@ -1199,7 +1281,7 @@ static void declaration(Function *f, Node *n) {
         if (d->next) {
             Init **tail = &sem(d)->init;
             initialize(f, o->type, d->next, 0, &tail);
-            if (has(specs, "auto") && specs->child && !specs->child->next && sem(d)->init &&
+            if (has(specs, "auto") && inferred(specs) && sem(d)->init &&
                 sem(d)->init->expr) {
                 Type *rhs = unqualified(type(sem(d)->init->expr));
                 o->type = sem(d)->init->type = rhs->kind == ARRAY_T ? pointer(f, rhs->base) : rhs;
@@ -1401,13 +1483,17 @@ void compile_external(Parser *p, Node *n) {
     }
     Node *specs = n->child, *decl = specs->next;
     Object *fn = bind(&f, decl, base_type(&f, specs), specs, true);
-    if (!fn || fn->type->kind != FUNC_T) { unsupported(p, decl); return; }
+    if (!fn || fn->type->kind != FUNC_T) {
+        error_at(p, decl->tok, "expected a function declarator");
+        return;
+    }
     unit->globals = f.objects;
     f.result = fn->type->base;
     f.variadic = fn->type->variadic;
     f.params = fn->type->params;
     f.name = fn->name;
     f.local = fn->local;
+    if (!fn->local && has(specs, "inline")) f.inline_fn = fn;
     Node *func = decl;
     while (func->child && !is(func->child, "id")) func = func->child;
     if (!is(func, "func") || !record_abi(f.result) ||
@@ -1446,7 +1532,12 @@ void compile_external(Parser *p, Node *n) {
 
 void compile_unit_end(Parser *p) {
     Unit *unit = p->sema;
-    if (!unit || p->syntax_only || p->dump_ir || p->errors) return;
+    if (!unit) return;
+    // A later extern declaration can turn an inline definition into an external definition.
+    for (Object *o = unit->globals; o; o = o->next)
+        if (o->inline_violation && !o->external_definition)
+            error_at(p, o->inline_violation, "static storage in external inline definition");
+    if (p->syntax_only || p->dump_ir || p->errors) return;
     for (Object *o = unit->globals; o; o = o->next) {
         if (o->alias || o->enumerator || o->type->kind == FUNC_T ||
             !(o->defined || o->tentative)) continue;

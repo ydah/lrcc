@@ -36,8 +36,16 @@ static int temporary(Function *f, Type *t) {
     return f->slots;
 }
 
-static int store(Function *f, Type *t, int addr, int value) {
-    return emit(f, "store", t, addr, value)->dest;
+static int store(Function *f, Type *t, int addr, int value, Member *field) {
+    Inst *i = emit(f, field ? "bitstore" : "store", t, addr, value);
+    i->field = field;
+    return i->dest;
+}
+
+static int load(Function *f, Type *t, int addr, Member *field) {
+    Inst *i = emit(f, field ? "bitload" : "load", t, addr, 0);
+    i->field = field;
+    return i->dest;
 }
 
 static int expr(Function *, Node *);
@@ -54,7 +62,7 @@ static int wide_literal(Function *f, Type *t, uint64_t *words) {
     int slot = temporary(f, t);
     for (int k = 0; k < t->size / 8; k++) {
         int v = constant(f, &long_type, (int64_t)words[k]);
-        store(f, &long_type, local(f, slot - k), v);
+        store(f, &long_type, local(f, slot - k), v, NULL);
     }
     return local(f, slot);
 }
@@ -146,7 +154,7 @@ static int atomic_update(Function *f, const char *op, Type *t, Type *calc,
     }
     // Evaluate both operands once. On failure cmpxchg refreshes expected for the retry.
     int expected = local(f, temporary(f, t));
-    store(f, t, expected, atomic_op(f, "atomic_load", t, addr, 0, 0));
+    store(f, t, expected, atomic_op(f, "atomic_load", t, addr, 0, 0), NULL);
     int retry = ++f->labels;
     branch(f, "label", 0, retry);
     int prev = indirect(t) ? expected : emit(f, "load", t, expected, 0)->dest;
@@ -205,7 +213,7 @@ static int initialize_local(Function *f, Node *d, Node *initializer) {
             ptr = emit(f, "+", &long_type, addr, offset)->dest;
         }
         int v = i->expr ? converted(f, i->expr, i->type) : constant(f, i->type, i->value);
-        store(f, i->type, ptr, v);
+        store(f, i->type, ptr, v, i->field);
     }
     return addr;
 }
@@ -242,11 +250,11 @@ static int conditional(Function *f, Node *n) {
     bool logical = !is(n, "?:");
     branch(f, is(n, "||") ? "jnz" : "jz", condition(f, a), no);
     int yes = converted(f, b, logical ? &bool_type : t);
-    store(f, t, slot, yes);
+    store(f, t, slot, yes, NULL);
     branch(f, "jmp", 0, end);
     branch(f, "label", 0, no);
     int other = logical ? constant(f, &int_type, is(n, "||")) : converted(f, b->next, t);
-    store(f, t, slot, other);
+    store(f, t, slot, other, NULL);
     branch(f, "label", 0, end);
     return indirect(t) ? slot : emit(f, "load", t, slot, 0)->dest;
 }
@@ -258,7 +266,7 @@ static int expr(Function *f, Node *n) {
     if (sem(n)->lvalue) {
         int addr = address(f, n);
         if (t->nonatomic) return atomic_op(f, "atomic_load", t->nonatomic, addr, 0, 0);
-        return t->kind == ARRAY_T || indirect(t) ? addr : emit(f, "load", t, addr, 0)->dest;
+        return t->kind == ARRAY_T || indirect(t) ? addr : load(f, t, addr, sem(n)->field);
     }
     if (sem(n)->limbs) return wide_literal(f, t, sem(n)->limbs);
     if (is(n, "sizeof") && type(a)->bound) {
@@ -313,11 +321,11 @@ static int expr(Function *f, Node *n) {
         const char *op = strchr(n->kind, '+') ? "+" : "-";
         if (type(a)->nonatomic)
             return atomic_update(f, op, t, t, addr, step, !strncmp(n->kind, "post", 4));
-        int old = t->bits > 64 ? store(f, t, local(f, temporary(f, t)), addr)
-                               : emit(f, "load", t, addr, 0)->dest;
+        int old = t->bits > 64 ? store(f, t, local(f, temporary(f, t)), addr, NULL)
+                               : load(f, t, addr, sem(a)->field);
         int next = t->bits > 64 ? wide(f, wide_op(op), t, t, old, step)
                                 : emit(f, op, t, old, step)->dest;
-        int result = store(f, t, addr, next);
+        int result = store(f, t, addr, next, sem(a)->field);
         return !strncmp(n->kind, "post", 4) ? old : result;
     }
     const char *op = n->kind;
@@ -328,7 +336,7 @@ static int expr(Function *f, Node *n) {
     if (is(n, "=")) {
         int v = converted(f, b, t);
         if (type(a)->nonatomic) return atomic_op(f, "atomic_store", t, addr, v, 0);
-        return store(f, t, addr, v);
+        return store(f, t, addr, v, sem(a)->field);
     }
     if (assign) op = intern(f->p, op, len - 1);
     if (assign && type(a)->nonatomic) {
@@ -338,7 +346,7 @@ static int expr(Function *f, Node *n) {
         else if (strcmp(op, "<<") && strcmp(op, ">>")) rhs = convert(f, rhs, type(b), calc);
         return atomic_update(f, op, t, calc, addr, rhs, false);
     }
-    int x = assign ? (t->bits > 64 ? addr : emit(f, "load", t, addr, 0)->dest) : expr(f, a);
+    int x = assign ? (t->bits > 64 ? addr : load(f, t, addr, sem(a)->field)) : expr(f, a);
     if (is(n, "pos")) return x;
     if (!b && t->bits > 64) return wide(f, wide_op(op), t, t, x, 0);
     if (!b) return emit(f, op, t, x, 0)->dest;
@@ -367,7 +375,7 @@ static int expr(Function *f, Node *n) {
     }
     int result = calc->bits > 64 ? wide(f, wide_op(op), calc, calc, x, y)
                                  : emit(f, op, calc, x, y)->dest;
-    return assign ? store(f, t, addr, convert(f, result, calc, t)) : result;
+    return assign ? store(f, t, addr, convert(f, result, calc, t), sem(a)->field) : result;
 }
 
 static void restore_stack(Function *f, VMScope *target) {

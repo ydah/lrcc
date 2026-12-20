@@ -142,6 +142,37 @@ static void emit_atomic(FILE *out, Inst *i) {
     else fputs("\tmovq %rcx, %rax\n", out);
 }
 
+static void bitfield(FILE *out, Inst *i) {
+    Member *m = i->field;
+    int bytes = (m->width + m->shift + 7) / 8;
+    // Touch only bytes that contain this field, leaving adjacent objects alone.
+    if (i->b) {
+        uint64_t mask = (UINT64_MAX >> (64 - m->width)) << m->shift;
+        fputs("\tmovq %rcx, %rdx\n", out);
+        fprintf(out, "\tshlq $%d, %%rdx\n", m->shift);
+        for (int j = 0; j < bytes; j++, mask >>= 8) {
+            int part = mask & 255;
+            if (j) fputs("\tshrq $8, %rdx\n", out);
+            if (part == 255) fprintf(out, "\tmovb %%dl, %d(%%rax)\n", j);
+            else {
+                fprintf(out, "\tmovb %d(%%rax), %%r8b\n\tandb $%d, %%r8b\n", j, 255 - part);
+                fprintf(out, "\tmovb %%dl, %%r9b\n\tandb $%d, %%r9b\n", part);
+                fprintf(out, "\torb %%r9b, %%r8b\n\tmovb %%r8b, %d(%%rax)\n", j);
+            }
+        }
+        fputs("\tmovq %rcx, %rax\n", out);
+    } else {
+        fputs("\tmovq %rax, %rdx\n", out);
+        for (int j = bytes - 1; j >= 0; j--) {
+            if (j != bytes - 1) fputs("\tshlq $8, %rax\n", out);
+            fprintf(out, "\tmovb %d(%%rdx), %%al\n", j);
+        }
+    }
+    int shift = 64 - m->width;
+    fprintf(out, "\tshlq $%d, %%rax\n\t%sq $%d, %%rax\n",
+            shift - (i->b ? 0 : m->shift), m->type->unsig ? "shr" : "sar", shift);
+}
+
 static void instruction(Function *f, Inst *i, Arguments *params) {
     if (i->location) {
         location(f->p, i->location);
@@ -207,6 +238,8 @@ static void instruction(Function *f, Inst *i, Arguments *params) {
         return;
     } else if (!strncmp(op, "atomic_", 7)) {
         emit_atomic(out, i);
+    } else if (i->field) {
+        bitfield(out, i);
     } else if (!strcmp(op, "load")) {
         switch (i->type->size) {
         case 1: fputs("\tmovzbq (%rax), %rax\n", out); break;

@@ -14,7 +14,7 @@ typedef struct Type Type;
 typedef struct Member {
     const char *name;
     Type *type;
-    int offset;
+    int offset, shift, width;
     struct Member *next;
 } Member;
 
@@ -69,6 +69,7 @@ typedef struct Init {
     int offset;
     Node *expr;
     int64_t value;
+    Member *field;
     struct Init *next;
 } Init;
 
@@ -102,6 +103,7 @@ typedef struct {
     Object *obj;
     int64_t value;
     uint64_t *limbs;
+    Member *field;
     bool lvalue;
 } Sem;
 
@@ -116,6 +118,7 @@ typedef struct Inst {
     int64_t imm;
     int *args;
     Type *from, **arg_types;
+    Member *field;
     struct Inst *next;
 } Inst;
 

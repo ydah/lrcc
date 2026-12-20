@@ -441,16 +441,10 @@ static Type *record(Function *f, Node *n) {
     r->align = 1;
     if (is(tag, "id") && (!o || o->type != r)) bind_tag(f, tag, r);
     Node *last_member = NULL;
-    // Keep header declarations usable through pointers until bit-field layout is available.
-    for (Node *field = fields ? fields->child : NULL; field; field = field->next) {
+    for (Node *field = fields ? fields->child : NULL; field; field = field->next)
         if (is(field, "field")) last_member = field;
-        if (has(field, "bits")) {
-            r->kind = OPAQUE_T;
-            return r;
-        }
-    }
-    // Keep the tag incomplete until the closing brace.
     int size = 0;
+    int64_t bits = 0;
     Member **tail = &r->members;
     for (Node *field = fields ? fields->child : NULL; field; field = field->next) {
         if (is(field, "static_assert")) { assertion(f, field); continue; }
@@ -459,7 +453,40 @@ static Type *record(Function *f, Node *n) {
         if (!spec->next) unsupported(f->p, field);
         for (Node *d = spec->next; d; d = d->next) {
             Node *id = NULL;
-            Type *t = declarator(f, d, base, &id);
+            Node *width = is(d, "bits") ? (d->child->next ? d->child->next : d->child) : NULL;
+            Node *decl = width ? (d->child == width ? NULL : d->child) : d;
+            Type *t = declarator(f, decl, base, &id);
+            if (width) {
+                if ((t->kind != INT_T && t->kind != BOOL_T) || t->size > 8) {
+                    error_at(f->p, d->tok, "invalid bit-field type");
+                    continue;
+                }
+                int64_t w = required_constant(f, width);
+                int unit = t->size * 8;
+                int limit = t->kind == BOOL_T ? 1 : t->bits ? t->bits : unit;
+                if (w < 0 || w > limit || (id && !w) || size > INT_MAX - 16) {
+                    error_at(f->p, d->tok, "invalid bit-field width");
+                    continue;
+                }
+                // SysV permits sharing a storage unit but not crossing its boundary.
+                int64_t pos = r->is_union ? 0 : bits;
+                if (!w || pos % unit + w > unit) pos = (pos + unit - 1) & -unit;
+                if (id) {
+                    if (member(r, id)) error_at(f->p, id->tok, "duplicate member");
+                    Member *m = alloc_mem(&f->p->unit, sizeof(Member));
+                    m->name = id->tok->text;
+                    m->type = t;
+                    m->offset = pos / 8;
+                    m->shift = pos % 8;
+                    m->width = (int)w;
+                    *tail = m;
+                    tail = &m->next;
+                    if (t->align > r->align) r->align = t->align;
+                }
+                if (pos + w > bits) bits = pos + w;
+                size = (int)((bits + 7) / 8);
+                continue;
+            }
             if (t->kind == OPAQUE_T && !t->size) {
                 r->kind = OPAQUE_T;
                 return r;
@@ -476,6 +503,7 @@ static Type *record(Function *f, Node *n) {
             m->name = id->tok->text;
             if (!r->is_union) m->offset = (size + t->align - 1) & -t->align;
             if (m->offset + t->size > size) size = m->offset + t->size;
+            bits = (int64_t)size * 8;
             if (t->align > r->align) r->align = t->align;
             *tail = m;
             tail = &m->next;
@@ -649,7 +677,7 @@ static int64_t member_offset(Function *f, Node *n) {
         } else {
             Node *id = is(d, "member") ? d->child : d;
             Member *m = member(t, id);
-            if (!m || m->offset > INT64_MAX - offset) {
+            if (!m || m->width || m->offset > INT64_MAX - offset) {
                 error_at(f->p, id->tok, "unknown member '%s' in offsetof", id->tok->text);
                 return 0;
             }
@@ -834,6 +862,7 @@ static Type *expr(Function *f, Node *n) {
     } else if (is(n, "sizeof") || is(n, "alignof")) {
         Type *t = expr(f, a);
         s->type = &ulong_type;
+        if (sem(a)->field) error_at(p, n->tok, "sizeof applied to a bit-field");
         s->value = is(n, "sizeof") ? t->size : t->align;
         if (!s->value && !t->bound) error_at(p, n->tok, "incomplete type");
     } else if (is(n, ".") || is(n, "->")) {
@@ -847,10 +876,12 @@ static Type *expr(Function *f, Node *n) {
         else {
             s->type = m->type;
             s->value = m->offset;
+            if (m->width) s->field = m;
             s->lvalue = true;
         }
     } else if (is(n, "addr")) {
         s->type = pointer(f, expr(f, a));
+        if (sem(a)->field) error_at(p, n->tok, "cannot take address of a bit-field");
         if (!sem(a)->lvalue && type(a)->kind != FUNC_T) error_at(p, n->tok, "expected an lvalue");
     } else if (is(n, "deref") || is(n, "index")) {
         Type *t = value(f, a);
@@ -923,6 +954,7 @@ static void initialize(Function *f, Type *t, Node *n, int off, Init ***tail) {
                 else { unsupported(f->p, it); return; }
                 v = designator->next;
             }
+            Member *field = NULL;
             Type *sub = t;
             int offset = 0;
             if (t->kind == ARRAY_T) {
@@ -935,6 +967,7 @@ static void initialize(Function *f, Type *t, Node *n, int off, Init ***tail) {
                 if (incomplete && t->size < offset + sub->size) t->size = offset + sub->size;
             } else if (t->kind == RECORD_T) {
                 if (!m) { error_at(f->p, v->tok, "excess initializer or unknown member"); return; }
+                if (m->width) field = m;
                 sub = m->type;
                 offset = m->offset;
                 m = t->is_union ? NULL : m->next;
@@ -942,7 +975,9 @@ static void initialize(Function *f, Type *t, Node *n, int off, Init ***tail) {
                 error_at(f->p, v->tok, "excess initializer for scalar");
                 return;
             }
+            Init **first = *tail;
             initialize(f, sub, v, off + offset, tail);
+            if (field && *first) (*first)->field = field;
         }
         return;
     }
@@ -1111,7 +1146,8 @@ static void declaration(Function *f, Node *n) {
                     }
                     // A later designator can replace a previous pointer initializer.
                     if (i->offset < end) slot = &o->relocs;
-                    end = i->offset + i->type->size;
+                    int bytes = i->field ? (i->field->shift + i->field->width + 7) / 8 : i->type->size;
+                    end = i->offset + bytes;
                     while (*slot && (*slot)->offset + 8 <= i->offset) slot = &(*slot)->next;
                     while (*slot && (*slot)->offset < end) *slot = (*slot)->next;
                     if (i->expr && i->type->kind == PTR_T && !has(specs, "constexpr")) {
@@ -1141,7 +1177,15 @@ static void declaration(Function *f, Node *n) {
                             error_at(f->p, d->tok, "initializer is not a constant expression");
                         v = convert_integer(i->type, v);
                     }
-                    if (aggregate) {
+                    if (i->field) {
+                        Member *m = i->field;
+                        uint64_t mask = (UINT64_MAX >> (64 - m->width)) << m->shift;
+                        uint64_t value = ((uint64_t)v << m->shift) & mask;
+                        for (int j = 0; j < bytes; j++) {
+                            unsigned char *byte = &o->bytes[i->offset + j];
+                            *byte = (*byte & ~(mask >> (j * 8))) | (value >> (j * 8));
+                        }
+                    } else if (aggregate) {
                         for (int j = 0; j < i->type->size; j++)
                             o->bytes[i->offset + j] = (uint64_t)v >> (8 * j);
                     } else o->value = v;

@@ -9,7 +9,7 @@ cpp = Shellwords.split(ENV.fetch("CPP", "gcc-14"))
 cpp += %w[-E -std=c23 -U__GNUC__ -U__GNUC_MINOR__ -U__GNUC_PATCHLEVEL__]
 cpp += %w[-U__clang__ -U__clang_major__ -U__clang_minor__]
 if compare
-  cpp += %w[-P -D__STDC_NO_ATOMICS__=1 -D__has_builtin(x)=0]
+  cpp += %w[-P -D__has_builtin(x)=0]
   includes = Shellwords.split(ENV.fetch("CORPUS_INCLUDES",
     "-nostdinc -isystem include -isystem /usr/include/x86_64-linux-gnu -isystem /usr/include"))
 else

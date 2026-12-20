@@ -1172,7 +1172,11 @@ static Type *expr(Function *f, Node *n) {
         if (!sem(a)->lvalue && type(a)->kind != FUNC_T) error_at(p, n->tok, "expected an lvalue");
     } else if (is(n, "deref") || is(n, "index")) {
         Type *t = value(f, a);
-        if (b) value(f, b);
+        if (b) {
+            Type *index = value(f, b);
+            if (index->kind != INT_T && index->kind != BOOL_T)
+                error_at(p, b->tok, "subscript must have integer type");
+        }
         if (t->kind != PTR_T) error_at(p, n->tok, "expected a pointer");
         else if (!t->base->size && !t->base->bound && (b || t->base->kind != FUNC_T))
             error_at(p, n->tok, "dereference of incomplete type");
@@ -1181,6 +1185,8 @@ static Type *expr(Function *f, Node *n) {
     } else if (one_of(n->kind, "pre++ pre-- post++ post--")) {
         s->type = value(f, a);
         if (s->type->kind == RECORD_T) error_at(p, n->tok, "invalid record operand");
+        if (s->type->kind == COMPLEX_T)
+            error_at(p, n->tok, "increment or decrement requires a real or pointer operand");
         modifiable(p, a);
     } else if (one_of(n->kind, "pos neg ~ !")) {
         Type *t = value(f, a);
@@ -1206,7 +1212,8 @@ static Type *expr(Function *f, Node *n) {
                 if (x->kind != PTR_T || !eval_integer(b, &v) || v)
                     error_at(p, n->tok, "implicit pointer conversion requires an explicit cast");
             } else if (one_of(n->kind, "+ - += -=")) {
-                if ((y->kind == PTR_T && !((is(n, "-") && x->kind == PTR_T) ||
+                if (floating(x) || floating(y) ||
+                    (y->kind == PTR_T && !((is(n, "-") && x->kind == PTR_T) ||
                                            (is(n, "+") && x->kind != PTR_T))) ||
                     (x->kind == PTR_T && !x->base->size && !x->base->bound) ||
                     (y->kind == PTR_T && !y->base->size && !y->base->bound))

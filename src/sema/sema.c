@@ -11,7 +11,7 @@ Type double_type = {.kind = FLOAT_T, .size = 8, .align = 8};
 static Type float_type = {.kind = FLOAT_T, .size = 4, .align = 4};
 Type bool_type = {.kind = BOOL_T, .size = 1, .align = 1, .unsig = true};
 static Type void_type = {.kind = VOID_T};
-static Type opaque_type = {.kind = OPAQUE_T};
+static Type long_double_type = {.kind = OPAQUE_T, .size = 16, .align = 16};
 static Type va_record = {.kind = RECORD_T, .size = 24, .align = 8};
 static Type va_list_type = {.kind = ARRAY_T, .size = 24, .align = 8, .base = &va_record};
 static Type char_type = {.kind = INT_T, .size = 1, .align = 1};
@@ -67,7 +67,7 @@ static Type *base_type(Function *f, Node *specs) {
         if (is(s, "typeof") || is(s, "typeof_unqual")) return expr(f, s->child);
         if (is(s, "void")) return &void_type;
         if (is(s, "float")) return &float_type;
-        if (is(s, "double")) return has(specs, "long") ? &opaque_type : &double_type;
+        if (is(s, "double")) return has(specs, "long") ? &long_double_type : &double_type;
         if (is(s, "bool") || is(s, "_Bool")) return &bool_type;
         if (is(s, "char")) size = 1;
         else if (is(s, "short")) size = 2;
@@ -151,14 +151,11 @@ static Type *declarator(Function *f, Node *d, Type *t, Node **id) {
                     if (t->arity || param->next)
                         error_at(f->p, param->tok, "void must be the only parameter");
                 } else {
-                    Type *pt = &long_type;
-                    if (!spec->next || is(spec->next, "id")) {
-                        if (has(spec, "struct") || has(spec, "union")) t->opaque_params = true;
-                        else if (!has(spec, "enum")) pt = base_type(f, spec);
-                        if (pt->kind == OPAQUE_T || pt->kind == RECORD_T)
-                            t->opaque_params = true;
-                        if (pt->kind == ARRAY_T) pt = pointer(f, pt->base);
-                    }
+                    Node *name = NULL;
+                    Type *pt = declarator(f, spec->next, base_type(f, spec), &name);
+                    if (pt->kind == ARRAY_T) pt = pointer(f, pt->base);
+                    else if (pt->kind == FUNC_T) pt = pointer(f, pt);
+                    else if (pt->kind == OPAQUE_T) t->opaque_params = true;
                     t->params[t->arity++] = pt;
                 }
             }
@@ -180,7 +177,11 @@ static bool compatible(Type *a, Type *b) {
     if (a->kind != b->kind || a->unsig != b->unsig) return false;
     if (a->kind == RECORD_T) return false;
     if (a->size != b->size && !(a->kind == ARRAY_T && (!a->size || !b->size))) return false;
-    if (a->kind == FUNC_T && (a->arity != b->arity || a->variadic != b->variadic)) return false;
+    if (a->kind == FUNC_T) {
+        if (a->arity != b->arity || a->variadic != b->variadic) return false;
+        for (int i = 0; i < a->arity; ++i)
+            if (!compatible(a->params[i], b->params[i])) return false;
+    }
     return !a->base || compatible(a->base, b->base);
 }
 
@@ -285,12 +286,14 @@ static Type *record(Function *f, Node *n) {
         for (Node *d = spec->next; d; d = d->next) {
             Node *id = NULL;
             Type *t = declarator(f, d, base, &id);
-            if (t->kind == OPAQUE_T) {
+            if (t->kind == OPAQUE_T && !t->size) {
                 r->kind = OPAQUE_T;
                 r->size = 0;
                 return r;
             }
-            if (!id || !t->size || t->size > INT_MAX - r->size - 16) {
+            bool flexible = t->kind == ARRAY_T && !r->is_union && r->members &&
+                            !d->next && !field->next;
+            if (!id || (!t->size && !flexible) || t->size > INT_MAX - r->size - 16) {
                 error_at(f->p, d->tok, "invalid member declaration");
                 continue;
             }
@@ -666,7 +669,10 @@ static void reserve(Function *f, Object *o, Node *d) {
     if (!size) error_at(f->p, d->tok, "object has incomplete type");
     if (size / 8 + f->slots >= INT_MAX / 8 - 2)
         error_at(f->p, d->tok, "stack frame too large");
-    else f->slots += size / 8 + !!(size % 8);
+    else {
+        f->slots += size / 8 + !!(size % 8);
+        if (o->type->align == 16) f->slots += f->slots % 2;
+    }
     o->slot = f->slots;
 }
 

@@ -1,0 +1,7 @@
+struct Empty { int values[]; }; // expected-error {{invalid member}}
+struct Middle { int n; int values[]; int x; }; // expected-error {{invalid member}}
+union Bad { int n; int values[]; }; // expected-error {{invalid member}}
+struct Incomplete;
+struct Outer { int n; struct Incomplete x; }; // expected-error {{invalid member}}
+int callback(int (*f)(int));
+int callback(int (*f)(double)); // expected-error {{conflicting types}}

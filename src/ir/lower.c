@@ -119,7 +119,7 @@ static int conditional(Function *f, Node *n) {
 static int expr(Function *f, Node *n) {
     Node *a = n->child, *b = a ? a->next : NULL;
     Type *t = type(n);
-    if (t->kind == FUNC_T && is(n, "id")) return address(f, n);
+    if (t->kind == FUNC_T && (is(n, "id") || is(n, "deref"))) return address(f, n);
     if (sem(n)->lvalue) {
         int addr = address(f, n);
         return t->kind == ARRAY_T || t->kind == RECORD_T ? addr : emit(f, "load", t, addr, 0)->dest;
@@ -134,19 +134,21 @@ static int expr(Function *f, Node *n) {
         int *args = alloc_mem(&f->p->function, sizeof(int) * (count + 1));
         Type **types = alloc_mem(&f->p->function, sizeof(Type *) * (count + 1));
         Type *fn = type(a);
+        int callee = fn->kind == FUNC_T && is(a, "id") ? 0 : expr(f, a);
+        if (fn->kind == PTR_T) fn = fn->base;
         int k = 0;
         for (Node *arg = b->child; arg; arg = arg->next, k++) {
             Type *at = type(arg);
             if (k < fn->arity) at = fn->params[k];
             else if (at->kind == FLOAT_T) at = &double_type;
-            else if (at->kind == ARRAY_T) at = &long_type;
+            else if (at->kind == ARRAY_T || at->kind == FUNC_T) at = &long_type;
             else if (at->kind != RECORD_T && at->size < 4) at = &int_type;
             types[k] = at;
             args[k] = converted(f, arg, at);
         }
-        Inst *i = emit(f, "call", t, 0, 0);
+        Inst *i = emit(f, "call", t, callee, 0);
         if (t->kind == RECORD_T) i->result_slot = temporary(f, t);
-        i->name = sem(a)->obj->name;
+        if (!callee) i->name = sem(a)->obj->name;
         i->imm = count;
         i->args = args;
         i->arg_types = types;

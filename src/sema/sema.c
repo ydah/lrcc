@@ -535,13 +535,13 @@ static Type *expr(Function *f, Node *n) {
         s->type = &void_type;
     } else if (is(n, "call")) {
         Type *t = expr(f, a);
-        if (t->kind == FUNC_T && is(a, "id")) {
+        if (t->kind == PTR_T) t = t->base;
+        if (t->kind == FUNC_T) {
             if (t->opaque_params || !record_abi(t->base))
                 unsupported(p, n);
             s->type = t->base;
         }
-        else if (sem(a)->obj) error_at(p, a->tok, "called object is not a function");
-        else unsupported(p, n);
+        else error_at(p, a->tok, "called object is not a function");
         int count = 0;
         for (Node *arg = b->child; arg; arg = arg->next) {
             Type *arg_type = value(f, arg);
@@ -584,9 +584,10 @@ static Type *expr(Function *f, Node *n) {
         Type *t = value(f, a);
         if (b) value(f, b);
         if (t->kind != PTR_T) error_at(p, n->tok, "expected a pointer");
-        else if (!t->base->size) error_at(p, n->tok, "dereference of incomplete type");
+        else if (!t->base->size && (b || t->base->kind != FUNC_T))
+            error_at(p, n->tok, "dereference of incomplete type");
         else s->type = t->base;
-        s->lvalue = true;
+        s->lvalue = s->type->kind != FUNC_T;
     } else if (one_of(n->kind, "pre++ pre-- post++ post--")) {
         s->type = value(f, a);
         if (s->type->kind == RECORD_T) error_at(p, n->tok, "invalid record operand");

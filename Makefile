@@ -33,7 +33,12 @@ $(BUILD)/include/%.h: include/%.h
 	@mkdir -p $(@D)
 	cp $< $@
 
-$(BUILD)/lrcc: $(OBJ) | $(patsubst include/%,$(BUILD)/include/%,$(wildcard include/*.h))
+$(BUILD)/liblrcc.a: src/rt/bitint.c src/rt/bitint.h
+	@mkdir -p $(@D)
+	$(CC) $(if $(filter Darwin,$(shell uname -s)),-arch x86_64) -O2 $(WARN) -c -o $(BUILD)/bitint.o $<
+	$(AR) rcs $@ $(BUILD)/bitint.o
+
+$(BUILD)/lrcc: $(OBJ) | $(BUILD)/liblrcc.a $(patsubst include/%,$(BUILD)/include/%,$(wildcard include/*.h))
 	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $^
 
 -include $(OBJ:.o=.d)

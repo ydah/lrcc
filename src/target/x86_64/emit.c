@@ -3,7 +3,7 @@
 #include <inttypes.h>
 
 static void normalize(FILE *out, Type *t) {
-    if (t->kind == RECORD_T) return;
+    if (indirect(t)) return;
     if (t->bits && t->bits < 64) {
         int shift = 64 - t->bits;
         fprintf(out, "\tshlq $%d, %%rax\n\t%sq $%d, %%rax\n", shift, t->unsig ? "shr" : "sar", shift);
@@ -57,6 +57,14 @@ static int frame_size(Function *f) {
 }
 
 static void va_fetch(FILE *out, Type *type) {
+    if (type->bits > 64) {
+        if (type->size == 16)
+            fputs("\tmovl (%rax), %ecx\n\tcmpl $32, %ecx\n\tja 1f\n"
+                  "\taddl $16, (%rax)\n\taddq 16(%rax), %rcx\n\tjmp 2f\n1:\n", out);
+        fprintf(out, "\tmovq 8(%%rax), %%rcx\n\taddq $%d, 8(%%rax)\n2:\n\tmovq %%rcx, %%rax\n",
+                type->size);
+        return;
+    }
     bool vector = type->kind == FLOAT_T;
     int field = vector ? 4 : 0;
     fprintf(out, "\tmovl %d(%%rax), %%ecx\n\tcmpl $%d, %%ecx\n\tjae 1f\n",
@@ -93,6 +101,24 @@ static void location(Parser *p, Token *tok) {
     fprintf(p->out, "\t.loc %d %d %d\n", file->number, tok->line, tok->column);
 }
 
+static void emit_wide(Function *f, Inst *i) {
+    FILE *out = f->p->out;
+    int op = (int)i->imm;
+    Type *t = i->type->bits > 64 ? i->type : i->from;
+    fprintf(out, "\tleaq -%d(%%rbp), %%rdi\n\tmovl $%d, %%esi\n", i->result_slot * 8, width(t));
+    if (i->from->bits > 64) fputs("\tmovq %rax, %rdx\n", out);
+    else fprintf(out, "\tleaq -%d(%%rbp), %%rdx\n", i->a * 8);
+    if (!i->b) fputs("\txorl %r8d, %r8d\n", out);
+    else if (op == W_SHL || op == W_SHR) fprintf(out, "\tleaq -%d(%%rbp), %%r8\n", i->b * 8);
+    else fputs("\tmovq %rcx, %r8\n", out);
+    fprintf(out, "\tmovl $%d, %%ecx\n\tmovl $%d, %%r9d\n", width(i->from), op);
+    fprintf(out, "\tcall %s__lrcc_wide\n", f->p->darwin ? "_" : "");
+    if (i->result_slot)
+        fprintf(out, "\t%s -%d(%%rbp), %%rax\n", i->type->bits > 64 ? "leaq" : "movq",
+                i->result_slot * 8);
+    else fputs("\tmovl %eax, %eax\n", out);
+}
+
 static void instruction(Function *f, Inst *i, Arguments *params) {
     if (i->location) {
         location(f->p, i->location);
@@ -104,9 +130,11 @@ static void instruction(Function *f, Inst *i, Arguments *params) {
     if (i->b) fprintf(out, "\tmovq -%d(%%rbp), %%rcx\n", i->b * 8);
     if (!strcmp(op, "const")) {
         fprintf(out, "\tmovabsq $%" PRId64 ", %%rax\n", i->imm);
+    } else if (!strcmp(op, "wide")) {
+        emit_wide(f, i);
     } else if (!strcmp(op, "ret")) {
         if (!i->a) fputs("\txorl %eax, %eax\n", out);
-        if (i->a && f->result->kind == RECORD_T) return_record(f);
+        if (i->a && indirect(f->result)) return_record(f);
         normalize(out, f->result);
         if (f->result->kind == FLOAT_T) fputs("\tmovq %rax, %xmm0\n", out);
         fputs("\tleave\n\tret\n", out);
@@ -151,7 +179,7 @@ static void instruction(Function *f, Inst *i, Arguments *params) {
         case 8: fputs("\tmovq (%rax), %rax\n", out); break;
         default: assert(0);
         }
-    } else if (!strcmp(op, "store") && i->type->kind == RECORD_T) {
+    } else if (!strcmp(op, "store") && indirect(i->type)) {
         fputs("\tmovq %rax, %rdi\n\tmovq %rcx, %rsi\n", out);
         fprintf(out, "\tmovl $%d, %%ecx\n\trep movsb\n", i->type->size);
     } else if (!strcmp(op, "store")) {

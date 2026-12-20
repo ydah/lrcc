@@ -2,6 +2,7 @@
 #define LRCC_IR_H
 
 #include "src/lrcc.h"
+#include "src/rt/bitint.h"
 #include <stdint.h>
 #include <string.h>
 
@@ -26,6 +27,14 @@ struct Type {
     Member *members;
     Type *base;
 };
+
+static inline bool indirect(Type *t) { return t->kind == RECORD_T || t->bits > 64; }
+
+static inline int width(Type *t) {
+    if (t->kind != INT_T && t->kind != BOOL_T && t->kind != FLOAT_T) return 64;
+    int bits = t->bits ? t->bits : t->size * 8;
+    return t->unsig ? bits : -bits;
+}
 
 typedef struct Reloc {
     int offset;
@@ -63,6 +72,7 @@ typedef struct Label {
     Token *tok;
     int id;
     bool defined, is_default;
+    uint64_t *limbs;
     int64_t value;
     struct Label *next;
 } Label;
@@ -73,6 +83,7 @@ typedef struct {
     Init *init;
     Object *obj;
     int64_t value;
+    uint64_t *limbs;
     bool lvalue;
 } Sem;
 
@@ -113,5 +124,8 @@ int literal_bytes(Parser *, Node *, unsigned char **);
 int64_t convert_integer(Type *, int64_t);
 bool fold_binary(const char *, Type *, int64_t, int64_t, int64_t *);
 bool eval_integer(Node *, int64_t *);
+bool eval_wide(Node *, Type *, uint64_t *);
+bool narrow_constant(Node *, Type *, int64_t *);
+int wide_op(const char *);
 
 #endif

@@ -35,6 +35,7 @@ compiler = "#{build}/lrcc"
   puts "Building stage #{n}"
   assembly = compile(compiler, dir, flags, sources)
   compiler = "#{dir}/lrcc"
+  FileUtils.cp("#{build}/liblrcc.a", dir)
   FileUtils.cp_r("#{build}/include/.", "#{dir}/include")
   system(*host, *assembly, "-o", compiler, exception: true)
 end

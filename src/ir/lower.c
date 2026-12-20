@@ -32,7 +32,7 @@ static int local(Function *f, int slot) {
 }
 
 static int temporary(Function *f, Type *t) {
-    f->slots += t->kind == RECORD_T ? (t->size + 7) / 8 : 1;
+    f->slots += indirect(t) ? (t->size + 7) / 8 : 1;
     return f->slots;
 }
 
@@ -42,8 +42,36 @@ static int store(Function *f, Type *t, int addr, int value) {
 
 static int expr(Function *, Node *);
 
+static int wide(Function *f, int op, Type *t, Type *from, int a, int b) {
+    Inst *i = emit(f, "wide", t, a, b);
+    i->from = from;
+    i->imm = op;
+    if (op < W_EQ && op != W_BOOL) i->result_slot = temporary(f, t);
+    return i->dest;
+}
+
+static int wide_literal(Function *f, Type *t, uint64_t *words) {
+    int slot = temporary(f, t);
+    for (int k = 0; k < t->size / 8; k++) {
+        int v = constant(f, &long_type, (int64_t)words[k]);
+        store(f, &long_type, local(f, slot - k), v);
+    }
+    return local(f, slot);
+}
+
 static int convert(Function *f, int v, Type *from, Type *to) {
     if (to == from || to->kind == VOID_T || to->kind == RECORD_T) return v;
+    if (to->bits > 64) {
+        if (from->bits == to->bits) return v;
+        int op = from->kind != FLOAT_T ? W_CAST : from->size == 4 ? W_FROM_FLOAT : W_FROM_DOUBLE;
+        return wide(f, op, to, from, v, 0);
+    }
+    if (from->bits > 64) {
+        if (to->kind == BOOL_T) return wide(f, W_BOOL, to, from, v, 0);
+        if (to->kind == FLOAT_T)
+            return wide(f, to->size == 4 ? W_TO_FLOAT : W_TO_DOUBLE, to, from, v, 0);
+        return emit(f, "load", to, v, 0)->dest;
+    }
     Inst *i = emit(f, "cast", to, v, 0);
     i->from = from;
     return i->dest;
@@ -54,7 +82,7 @@ static int converted(Function *f, Node *n, Type *to) {
 }
 
 static int condition(Function *f, Node *n) {
-    return type(n)->kind == FLOAT_T ? converted(f, n, &bool_type) : expr(f, n);
+    return type(n)->kind == FLOAT_T || type(n)->bits > 64 ? converted(f, n, &bool_type) : expr(f, n);
 }
 
 static int scale(Function *f, int v, int size) {
@@ -95,7 +123,9 @@ static int address(Function *f, Node *n) {
     int x = expr(f, n->child);
     if (is(n, "deref")) return x;
     assert(is(n, "index"));
-    int offset = scale(f, expr(f, n->child->next), type(n)->size);
+    Node *index = n->child->next;
+    int subscript = type(index)->bits > 64 ? converted(f, index, &long_type) : expr(f, index);
+    int offset = scale(f, subscript, type(n)->size);
     return emit(f, "+", &long_type, x, offset)->dest;
 }
 
@@ -113,7 +143,7 @@ static int conditional(Function *f, Node *n) {
     int other = logical ? constant(f, &int_type, is(n, "||")) : converted(f, b->next, t);
     store(f, t, slot, other);
     branch(f, "label", 0, end);
-    return t->kind == RECORD_T ? slot : emit(f, "load", t, slot, 0)->dest;
+    return indirect(t) ? slot : emit(f, "load", t, slot, 0)->dest;
 }
 
 static int expr(Function *f, Node *n) {
@@ -122,8 +152,9 @@ static int expr(Function *f, Node *n) {
     if (t->kind == FUNC_T && (is(n, "id") || is(n, "deref"))) return address(f, n);
     if (sem(n)->lvalue) {
         int addr = address(f, n);
-        return t->kind == ARRAY_T || t->kind == RECORD_T ? addr : emit(f, "load", t, addr, 0)->dest;
+        return t->kind == ARRAY_T || indirect(t) ? addr : emit(f, "load", t, addr, 0)->dest;
     }
+    if (sem(n)->limbs) return wide_literal(f, t, sem(n)->limbs);
     if (!a || is(n, "sizeof") || is(n, "alignof")) return constant(f, t, sem(n)->value);
     if (is(n, "addr")) return address(f, a);
     if (is(n, "cast")) return converted(f, b, t);
@@ -147,7 +178,7 @@ static int expr(Function *f, Node *n) {
             args[k] = converted(f, arg, at);
         }
         Inst *i = emit(f, "call", t, callee, 0);
-        if (t->kind == RECORD_T) i->result_slot = temporary(f, t);
+        if (indirect(t)) i->result_slot = temporary(f, t);
         if (!callee) i->name = sem(a)->obj->name;
         i->imm = count;
         i->args = args;
@@ -162,10 +193,13 @@ static int expr(Function *f, Node *n) {
     if (is(n, "?:") || is(n, "&&") || is(n, "||")) return conditional(f, n);
     if (!b && (!strncmp(n->kind, "post", 4) || !strncmp(n->kind, "pre", 3))) {
         int addr = address(f, a);
-        int old = emit(f, "load", t, addr, 0)->dest;
+        int old = t->bits > 64 ? store(f, t, local(f, temporary(f, t)), addr)
+                               : emit(f, "load", t, addr, 0)->dest;
         int step = constant(f, &int_type, t->kind == PTR_T ? t->base->size : 1);
-        if (t->kind == FLOAT_T) step = convert(f, step, &int_type, t);
-        int next = emit(f, strchr(n->kind, '+') ? "+" : "-", t, old, step)->dest;
+        if (t->kind == FLOAT_T || t->bits > 64) step = convert(f, step, &int_type, t);
+        const char *op = strchr(n->kind, '+') ? "+" : "-";
+        int next = t->bits > 64 ? wide(f, wide_op(op), t, t, old, step)
+                                : emit(f, op, t, old, step)->dest;
         int result = store(f, t, addr, next);
         return !strncmp(n->kind, "post", 4) ? old : result;
     }
@@ -176,8 +210,9 @@ static int expr(Function *f, Node *n) {
     int addr = assign ? address(f, a) : 0;
     if (is(n, "=")) return store(f, t, addr, converted(f, b, t));
     if (assign) op = intern(f->p, op, len - 1);
-    int x = assign ? emit(f, "load", t, addr, 0)->dest : expr(f, a);
+    int x = assign ? (t->bits > 64 ? addr : emit(f, "load", t, addr, 0)->dest) : expr(f, a);
     if (is(n, "pos")) return x;
+    if (!b && t->bits > 64) return wide(f, wide_op(op), t, t, x, 0);
     if (!b) return emit(f, op, t, x, 0)->dest;
     int y = expr(f, b);
     if (is(n, ",")) return y;
@@ -189,15 +224,21 @@ static int expr(Function *f, Node *n) {
             int diff = emit(f, "-", &long_type, x, y)->dest;
             return emit(f, "/", &long_type, diff, constant(f, &long_type, tx->base->size))->dest;
         }
+        if (xp && ty->bits > 64) y = convert(f, y, ty, &long_type);
+        if (yp && tx->bits > 64) x = convert(f, x, tx, &long_type);
         if (xp) y = scale(f, y, tx->base->size);
         if (yp) x = scale(f, x, ty->base->size);
     }
     Type *calc = sem(n)->op_type;
+    if ((xp || yp) && calc->bits > 64) calc = &long_type;
+    bool shift = !strcmp(op, "<<") || !strcmp(op, ">>");
+    if (shift && ty->bits > 64) y = convert(f, y, ty, &long_type);
     if (calc->kind == FLOAT_T || calc->bits) {
         x = convert(f, x, tx, calc);
-        if (strcmp(op, "<<") && strcmp(op, ">>")) y = convert(f, y, ty, calc);
+        if (!shift) y = convert(f, y, ty, calc);
     }
-    int result = emit(f, op, calc, x, y)->dest;
+    int result = calc->bits > 64 ? wide(f, wide_op(op), calc, calc, x, y)
+                                 : emit(f, op, calc, x, y)->dest;
     return assign ? store(f, t, addr, convert(f, result, calc, t)) : result;
 }
 
@@ -238,8 +279,10 @@ static void stmt(Function *f, Node *n) {
         for (Label *l = sem(n)->cases; l; l = l->next) {
             if (l->is_default) fallback = l->id;
             else {
-                int match = constant(f, type(n), l->value);
-                int equal = emit(f, "==", type(n), control, match)->dest;
+                Type *t = type(n);
+                int match = l->limbs ? wide_literal(f, t, l->limbs) : constant(f, t, l->value);
+                int equal = l->limbs ? wide(f, W_EQ, t, t, control, match)
+                                     : emit(f, "==", t, control, match)->dest;
                 branch(f, "jnz", equal, l->id);
             }
         }
@@ -291,7 +334,7 @@ static void dump(Function *f) {
 }
 
 void lower(Function *f, Node *params, Node *body) {
-    if (f->result->kind == RECORD_T && f->result->size > 16) f->sret = ++f->slots;
+    if (indirect(f->result) && f->result->size > 16) f->sret = ++f->slots;
     int index = 0;
     for (Node *param = params->child; param && f->params[index]; param = param->next, index++) {
         Node *spec = param->child;
@@ -299,7 +342,7 @@ void lower(Function *f, Node *params, Node *body) {
         Type *pt = o ? o->type : f->params[index];
         Inst *i = emit(f, "param", pt, 0, 0);
         if (o) i->dest = o->slot;
-        else if (pt->kind == RECORD_T) i->dest = temporary(f, pt);
+        else if (indirect(pt)) i->dest = temporary(f, pt);
         i->imm = index;
     }
     stmt(f, body);

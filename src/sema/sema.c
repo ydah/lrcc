@@ -59,14 +59,15 @@ static bool has(Node *specs, const char *kind) {
 }
 
 static Type *bitint(Function *f, Node *n, int64_t bits, bool unsig) {
-    if (bits < (unsig ? 1 : 2) || bits > 64) {
+    if (bits < (unsig ? 1 : 2) || bits > LRCC_BITINT_MAXWIDTH) {
         error_at(f->p, n->tok, "invalid _BitInt width");
         return &int_type;
     }
-    int bytes = 1;
+    int bytes = bits > 64 ? (int)((bits + 63) / 64) * 8 : 1;
     while (bytes * 8 < bits) bytes *= 2;
     Type *t = derived(f, NULL, INT_T, bytes);
     t->bits = (int)bits;
+    if (bits > 64) t->align = 8;
     t->unsig = unsig;
     return t;
 }
@@ -105,6 +106,37 @@ static Type *base_type(Function *f, Node *specs) {
     return t;
 }
 
+static Type *wide_number(Function *f, Node *n, Sem *s, const char *digits, const char *end,
+                         unsigned base, bool unsig) {
+    uint64_t words[BITINT_WORDS] = {0};
+    int used = 1;
+    for (; digits < end; digits++) {
+        unsigned c = *digits;
+        uint64_t carry = c <= '9' ? c - '0' : (c | 32) - 'a' + 10;
+        for (int i = 0; i < used; i++) {
+            uint64_t lo = (uint32_t)words[i] * (uint64_t)base + carry;
+            uint64_t hi = (words[i] >> 32) * base + (lo >> 32);
+            words[i] = (hi << 32) | (uint32_t)lo;
+            carry = hi >> 32;
+        }
+        if (carry) {
+            if (used == BITINT_WORDS) {
+                error_at(f->p, n->tok, "integer constant too large");
+                return &int_type;
+            }
+            words[used++] = carry;
+        }
+    }
+    int bits = 64 * (used - 1) + !unsig;
+    for (uint64_t high = words[used - 1]; high; high >>= 1) bits++;
+    Type *t = bitint(f, n, bits, unsig);
+    if (t->bits > 64) {
+        s->limbs = alloc_mem(&f->p->function, t->size);
+        memcpy(s->limbs, words, t->size);
+    }
+    return t;
+}
+
 static Type *number(Function *f, Node *n, Sem *s) {
     Parser *p = f->p;
     const char *str = n->tok->text;
@@ -130,7 +162,9 @@ static Type *number(Function *f, Node *n, Sem *s) {
     }
     errno = 0;
     uint64_t v = strtoull(buf + (binary ? 2 : 0), &end, binary ? 2 : 0);
-    if (errno || end == buf + (binary ? 2 : 0))
+    bool overflow = errno == ERANGE;
+    const char *suffix = end;
+    if ((errno && !overflow) || end == buf + (binary ? 2 : 0))
         error_at(p, n->tok, "invalid integer constant");
     bool u = *end == 'u' || *end == 'U';
     if (u) end++;
@@ -138,11 +172,16 @@ static Type *number(Function *f, Node *n, Sem *s) {
         end += 2;
         if (!u && (*end == 'u' || *end == 'U')) u = true, end++;
         if (*end) error_at(p, n->tok, "invalid integer suffix");
+        if (overflow || (!u && v > INT64_MAX)) {
+            unsigned base = hex ? 16 : binary ? 2 : buf[0] == '0' ? 8 : 10;
+            return wide_number(f, n, s, buf + (hex || binary ? 2 : 0), suffix, base, u);
+        }
         int bits = 1;
         for (uint64_t high = v >> 1; high; high >>= 1) bits++;
         s->value = (int64_t)v;
         return bitint(f, n, bits + !u, u);
     }
+    if (overflow) error_at(p, n->tok, "invalid integer constant");
     bool wide = *end == 'l' || *end == 'L';
     if (wide) {
         if (end[0] == end[1]) end++;
@@ -275,7 +314,12 @@ static int64_t required_constant(Function *f, Node *n) {
 }
 
 static void assertion(Function *f, Node *n) {
-    if (!required_constant(f, n->child))
+    int64_t value = 0;
+    Type *t = expr(f, n->child);
+    if ((t->kind != INT_T && t->kind != BOOL_T) ||
+        !(t->bits > 64 ? narrow_constant(n->child, &bool_type, &value) : eval_integer(n->child, &value)))
+        error_at(f->p, n->tok, "expected an integer constant expression");
+    else if (!value)
         error_at(f->p, n->tok, "static assertion failed%s%s", n->child->next ? ": " : "",
                  n->child->next ? n->child->next->tok->text : "");
 }
@@ -786,6 +830,11 @@ static int64_t float_initializer(Function *f, Init *init, bool exact) {
     if (neg || (type(n)->kind == FLOAT_T && is(n, "pos"))) n = n->child;
     int64_t bits = 0;
     double value;
+    if (type(n)->bits > 64) {
+        if (!narrow_constant(n, init->type, &bits))
+            error_at(f->p, n->tok, "unsupported floating constant expression");
+        return bits;
+    }
     if (type(n)->kind == FLOAT_T && (is(n, "number") || (is(n, "id") &&
         sem(n)->obj && sem(n)->obj->constant))) {
         if (type(n)->size == 4) {
@@ -871,7 +920,7 @@ static void declaration(Function *f, Node *n) {
                 o->type = sem(d)->init->type = rhs->kind == ARRAY_T ? pointer(f, rhs->base) : rhs;
             }
             if (!f->depth || o->local || has(specs, "constexpr")) {
-                bool aggregate = o->type->kind == RECORD_T || o->type->kind == ARRAY_T;
+                bool aggregate = indirect(o->type) || o->type->kind == ARRAY_T;
                 if (aggregate && o->type->size) o->bytes = alloc_mem(&f->p->unit, o->type->size);
                 Reloc **slot = &o->relocs;
                 int end = 0;
@@ -896,11 +945,19 @@ static void declaration(Function *f, Node *n) {
                             continue;
                         }
                     }
+                    if (i->type->bits > 64) {
+                        uint64_t words[BITINT_WORDS] = {0};
+                        if (i->expr && !eval_wide(i->expr, i->type, words))
+                            error_at(f->p, d->tok, "initializer is not a constant expression");
+                        memcpy(o->bytes + i->offset, words, i->type->size);
+                        continue;
+                    }
                     int64_t v = i->value;
                     if (i->expr && i->type->kind == FLOAT_T)
                         v = float_initializer(f, i, has(specs, "constexpr"));
                     else {
-                        if (i->expr && !eval_integer(i->expr, &v))
+                        if (i->expr && !(type(i->expr)->bits > 64 ? narrow_constant(i->expr, i->type, &v)
+                                                                 : eval_integer(i->expr, &v)))
                             error_at(f->p, d->tok, "initializer is not a constant expression");
                         v = convert_integer(i->type, v);
                     }
@@ -994,9 +1051,15 @@ static void check(Function *f, Node *n, bool loop) {
         if (!sw) { error_at(p, n->tok, "%s outside switch", n->kind); return; }
         Label *l = label(f, &sw->cases, n->tok);
         l->is_default = is(n, "default");
-        if (a) l->value = convert_integer(sw->type, required_constant(f, a));
+        if (a && sw->type->bits > 64) {
+            l->limbs = alloc_mem(&p->function, sw->type->size);
+            Type *t = expr(f, a);
+            if ((t->kind != INT_T && t->kind != BOOL_T) || !eval_wide(a, sw->type, l->limbs))
+                error_at(p, a->tok, "expected an integer constant expression");
+        } else if (a) l->value = convert_integer(sw->type, required_constant(f, a));
         for (Label *k = l->next; k; k = k->next)
-            if (k->is_default == l->is_default && k->value == l->value)
+            if (k->is_default == l->is_default && (l->limbs ?
+                !memcmp(k->limbs, l->limbs, sw->type->size) : k->value == l->value))
                 error_at(p, n->tok, "duplicate %s", n->kind);
         annotate(f, n)->value = l->id;
     } else if (is(n, "break") || is(n, "continue")) {

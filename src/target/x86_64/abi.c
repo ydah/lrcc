@@ -15,6 +15,8 @@ static void classify(Type *t, int offset, bool integer[2]) {
     if (t->kind == RECORD_T) {
         for (Member *m = t->members; m; m = m->next)
             classify(m->type, offset + m->offset, integer);
+    } else if (t->bits > 64) {
+        integer[0] = integer[1] = true;
     } else if (t->kind == ARRAY_T) {
         for (int i = 0; i < t->size; i += t->base->size)
             classify(t->base, offset + i, integer);
@@ -22,7 +24,7 @@ static void classify(Type *t, int offset, bool integer[2]) {
 }
 
 static Placement place(Arguments *args, Type *t, const char **gp_regs) {
-    Placement loc = {.words = t->kind == RECORD_T ? (t->size + 7) / 8 : 1};
+    Placement loc = {.words = indirect(t) ? (t->size + 7) / 8 : 1};
     if (loc.words <= 2) {
         bool integer[2] = {false, false};
         classify(t, 0, integer);
@@ -96,7 +98,7 @@ void return_record(Function *f) {
 void emit_call(Function *f, Inst *i) {
     FILE *out = f->p->out;
     int count = (int)i->imm;
-    bool hidden = i->type->kind == RECORD_T && i->type->size > 16;
+    bool hidden = indirect(i->type) && i->type->size > 16;
     Arguments args = {.gp = hidden};
     Placement *loc = alloc_mem(&f->p->function, (count + 1) * sizeof(Placement));
     for (int k = 0; k < count; k++) loc[k] = place(&args, i->arg_types[k], arg_regs);
@@ -105,7 +107,7 @@ void emit_call(Function *f, Inst *i) {
     for (int k = 0; k < count; k++) {
         if (!loc[k].stack) continue;
         int offset = (loc[k].stack - 1) * 8;
-        if (i->arg_types[k]->kind == RECORD_T) {
+        if (indirect(i->arg_types[k])) {
             fprintf(out, "\tmovq -%d(%%rbp), %%rsi\n", i->args[k] * 8);
             fprintf(out, "\tleaq %d(%%rsp), %%rdi\n", offset);
             fprintf(out, "\tmovl $%d, %%ecx\n\trep movsb\n", i->arg_types[k]->size);
@@ -117,7 +119,7 @@ void emit_call(Function *f, Inst *i) {
     if (hidden) fprintf(out, "\tleaq -%d(%%rbp), %%rdi\n", 8 * i->result_slot);
     for (int k = 0; k < count; k++) {
         if (loc[k].stack) continue;
-        if (i->arg_types[k]->kind == RECORD_T) {
+        if (indirect(i->arg_types[k])) {
             fprintf(out, "\tmovq -%d(%%rbp), %%r10\n", 8 * i->args[k]);
             load_record(out, loc[k], i->arg_types[k]->size);
         } else fprintf(out, "\tmovq -%d(%%rbp), %s\n", i->args[k] * 8, loc[k].reg[0]);
@@ -128,7 +130,7 @@ void emit_call(Function *f, Inst *i) {
     if (space) fprintf(out, "\taddq $%d, %%rsp\n", space);
     if (i->type->kind == BOOL_T) fputs("\tmovzbl %al, %eax\n", out);
     if (i->type->kind == FLOAT_T) fputs("\tmovq %xmm0, %rax\n", out);
-    if (i->type->kind == RECORD_T) {
+    if (indirect(i->type)) {
         if (!hidden) {
             Placement r = result(i->type);
             for (int k = 0; k < r.words; k++)

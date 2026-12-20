@@ -32,11 +32,23 @@ module Abi
     Value.new(type, "(#{type})#{literal}", [number].pack("Q<").byteslice(0, width / 8))
   end
 
+  def self.mixed_value(rng, index)
+    return value(rng) if index.odd?
+    single = index % 4 == 0
+    # An odd numerator keeps the fraction exact and exercises double-only precision.
+    limit = 1 << (single ? 15 : 39)
+    number = (2 * rng.rand(-limit...limit) + 1).fdiv(1 << rng.rand(1..12))
+    Value.new(single ? "float" : "double", single ? "#{number}f" : number.to_s,
+              [number].pack(single ? "e" : "E"))
+  end
+
   def self.generate(argv)
     seed = 1
     count = 1000
     out = "build/abi"
+    mixed = false
     OptionParser.new do |opts|
+      opts.on("--float") { mixed = true }
       opts.on("--seed N", Integer) { |n| seed = n }
       opts.on("--count N", Integer) { |n| count = n }
       opts.on("--out DIR") { |dir| out = dir }
@@ -55,8 +67,14 @@ module Abi
     callee = common + "extern int shared[32];\n"
     body = +"int main(void) {\n"
     expected = Array.new(count) do |i|
-      args = Array.new(i % 13) { value(rng) }
-      result = value(rng)
+      if mixed
+        # Start by overflowing both the six integer and eight SSE registers.
+        args = Array.new(20 - i % 21) { |k| mixed_value(rng, i + k) }
+        result = mixed_value(rng, i)
+      else
+        args = Array.new(i % 13) { value(rng) }
+        result = value(rng)
+      end
       params = args.each_with_index.map { |arg, k| "#{arg.type} a#{k}" }
       signature = "#{result.type} probe#{i}(#{args.empty? ? 'void' : params.join(', ')})"
       caller << "#{signature};\n"

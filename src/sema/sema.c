@@ -214,7 +214,9 @@ static Object *bind(Function *f, Node *d, Type *t, Node *specs, bool definition)
     o->defined |= definition;
     o->local |= has(specs, "static");
     o->alias = has(specs, "typedef");
-    o->readonly = has(specs, "constexpr") || (has(specs, "const") && t->kind != PTR_T);
+    Type *element = t;
+    while (element->kind == ARRAY_T) element = element->base;
+    o->readonly = has(specs, "constexpr") || (has(specs, "const") && element->kind != PTR_T);
     if (f->depth && !o->alias && t->kind != FUNC_T && has(specs, "extern"))
         unsupported(f->p, d);
     annotate(f, d)->obj = o;
@@ -620,7 +622,7 @@ static Type *expr(Function *f, Node *n) {
         if ((x->kind == FLOAT_T || y->kind == FLOAT_T) &&
             one_of(n->kind, "% %= & &= | |= ^ ^= << <<= >> >>="))
             error_at(p, n->tok, "invalid operands for floating-point operation");
-        s->op_type = common(x, y);
+        s->op_type = one_of(n->kind, "<<= >>=") ? promote(x) : common(x, y);
         if (one_of(n->kind, "= += -= *= /= %= <<= >>= &= ^= |=")) {
             modifiable(p, a);
             s->type = x;
@@ -712,8 +714,8 @@ static void reserve(Function *f, Object *o, Node *d) {
 
 static int64_t float_initializer(Function *f, Init *init, bool exact) {
     Node *n = init->expr;
-    bool neg = is(n, "neg");
-    if (neg || is(n, "pos")) n = n->child;
+    bool neg = type(n)->kind == FLOAT_T && is(n, "neg");
+    if (neg || (type(n)->kind == FLOAT_T && is(n, "pos"))) n = n->child;
     int64_t bits = 0;
     double value;
     if (type(n)->kind == FLOAT_T && (is(n, "number") || (is(n, "id") &&

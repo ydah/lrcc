@@ -102,7 +102,11 @@ bool eval_integer(Node *n, int64_t *v) {
     }
     int64_t x, y;
     if (!eval_integer(a, &x)) return false;
-    if (is(n, "?:")) return eval_integer(x ? a->next : a->next->next, v);
+    if (is(n, "?:")) {
+        if (!eval_integer(x ? a->next : a->next->next, v)) return false;
+        *v = convert_integer(type(n), *v);
+        return true;
+    }
     if (is(n, "pos")) *v = x;
     else if (is(n, "neg")) *v = convert_integer(type(n), (int64_t)(-(uint64_t)x));
     else if (is(n, "!")) *v = !x;

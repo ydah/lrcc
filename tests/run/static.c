@@ -20,6 +20,8 @@ static int tick(void) {
 }
 int main(void) {
     if (names[0][0] != 'z' || names[1][1] != 'n' || names[2][2] != 'o') return 1;
+    names[0] = "new";
+    if (*names[0] != 'n') return 5;
     if (second->name[0] != 't' || &second->n != number || suffix[1] != 'd') return 2;
     if (callback != same || !callback) return 3;
     if (tick() != 11 || tick() != 12) return 4;

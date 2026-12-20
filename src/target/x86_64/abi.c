@@ -124,6 +124,7 @@ void emit_call(Function *f, Inst *i) {
     }
     fprintf(out, "\tmovl $%d, %%eax\n\tcall %s%s\n", args.vec, f->p->darwin ? "_" : "", i->name);
     if (space) fprintf(out, "\taddq $%d, %%rsp\n", space);
+    if (i->type->kind == BOOL_T) fputs("\tmovzbl %al, %eax\n", out);
     if (i->type->kind == FLOAT_T) fputs("\tmovq %xmm0, %rax\n", out);
     if (i->type->kind == RECORD_T) {
         if (!hidden) {

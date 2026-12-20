@@ -43,3 +43,14 @@ test: all
 
 clean:
 	rm -rf $(BUILD)
+
+.PHONY: dist corpus
+dist:
+	$(MAKE) BUILD=build parser
+	@mkdir -p $(BUILD)
+	ruby tools/dist.rb $(BUILD)
+
+corpus: all
+	ruby tools/jourdan.rb $(BUILD)/lrcc
+	ruby tools/corpus.rb $(BUILD)/lrcc
+	ruby tools/corpus.rb --compare $(BUILD)/lrcc

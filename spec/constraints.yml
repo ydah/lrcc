@@ -404,12 +404,24 @@
   invalid: tests/sema/specifiers.c
 - paragraph: 6.7.6p2
   summary: Permitted contexts for alignment specifiers
+  diagnostic: invalid alignment context
+  valid: tests/run/align.c
+  invalid: tests/sema/align.c
 - paragraph: 6.7.6p3
   summary: Constant valid alignment or zero
+  diagnostic: invalid alignment value
+  valid: tests/run/align.c
+  invalid: tests/sema/align.c
 - paragraph: 6.7.6p4
   summary: Extended alignment must be supported for the declared object
+  diagnostic: extended alignment is not supported
+  valid: tests/run/align.c
+  invalid: tests/sema/align.c
 - paragraph: 6.7.6p5
   summary: Combined alignment cannot weaken natural alignment
+  diagnostic: alignment would weaken natural alignment
+  valid: tests/run/align.c
+  invalid: tests/sema/align.c
 - paragraph: 6.7.7.3p1
   summary: Array bounds, element types and parameter qualifiers
   diagnostic: array size must have integer type

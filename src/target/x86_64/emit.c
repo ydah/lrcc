@@ -284,7 +284,8 @@ void emit_object(Parser *p, Object *o) {
     else fputs(o->defined || p->darwin ? "\t.data\n" : "\t.bss\n", out);
     if (!o->local) fprintf(out, "\t.globl %s%s\n", prefix, o->name);
     if (!p->darwin) fprintf(out, "\t.type %s, @object\n", o->name);
-    fprintf(out, "\t.balign %d\n%s%s:\n", o->type->align, prefix, o->name);
+    fprintf(out, "\t.balign %d\n%s%s:\n",
+            o->alignment ? o->alignment : o->type->align, prefix, o->name);
     if (!o->defined) fprintf(out, "\t.zero %d\n", o->type->size);
     else if (o->bytes || o->relocs) {
         Reloc *r = o->relocs;

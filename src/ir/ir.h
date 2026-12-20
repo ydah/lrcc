@@ -50,7 +50,7 @@ typedef struct Reloc {
 typedef struct Object {
     const char *name, *symbol;
     Type *type;
-    int depth, slot;
+    int depth, slot, alignment;
     bool tag, fixed_base, alias, defined, local, readonly, tentative, constant, enumerator;
     bool tls, external_definition;
     Token *inline_violation;

@@ -351,6 +351,7 @@ static Type *declarator(Function *f, Node *d, Type *t, Node **id) {
                 if (is(param, "...")) t->variadic = true;
                 else {
                     Node *name = NULL;
+                    if (has(spec, "alignas")) error_at(f->p, spec->tok, "invalid alignment context");
                     Type *pt = declarator(f, spec->next, base_type(f, spec), &name);
                     if (pt->kind == VOID_T) {
                         if (name || t->arity || param->next)
@@ -534,6 +535,25 @@ static Object *bind_tag(Function *f, Node *tag, Type *t) {
     return binding;
 }
 
+static int alignment(Function *f, Node *spec, Type *t, bool allowed) {
+    int align = 0;
+    for (Node *s = spec->child; s; s = s->next) {
+        if (!is(s, "alignas")) continue;
+        if (!allowed || has(spec, "register") || has(spec, "typedef")) {
+            error_at(f->p, s->tok, "invalid alignment context");
+            return 0;
+        }
+        Node *arg = s->child;
+        int64_t a = is(arg, "type") ? expr(f, arg)->align : required_constant(f, arg);
+        if (a < 0 || (a & (a - 1)) || (is(arg, "type") && !a))
+            error_at(f->p, s->tok, "invalid alignment value");
+        else if (a > 16) error_at(f->p, s->tok, "extended alignment is not supported");
+        else if (a > align) align = (int)a;
+    }
+    if (align && align < t->align) error_at(f->p, spec->tok, "alignment would weaken natural alignment");
+    return align ? align : t->align;
+}
+
 static Type *record(Function *f, Node *n) {
     Node *tag = n->child, *fields = tag->next;
     Object *o = find_tag(f, tag);
@@ -570,6 +590,7 @@ static Type *record(Function *f, Node *n) {
             Node *width = is(d, "bits") ? (d->child->next ? d->child->next : d->child) : NULL;
             Node *decl = width ? (d->child == width ? NULL : d->child) : d;
             Type *t = anonymous ? base : declarator(f, decl, base, &id);
+            int align = alignment(f, spec, t, !width);
             if (width) {
                 if ((t->kind != INT_T && t->kind != BOOL_T) || t->size > 8) {
                     error_at(f->p, d->tok, "invalid bit-field type");
@@ -616,10 +637,10 @@ static Type *record(Function *f, Node *n) {
             Member *m = alloc_mem(&f->p->unit, sizeof(Member));
             m->type = t;
             m->name = id ? id->tok->text : NULL;
-            if (!r->is_union) m->offset = (size + t->align - 1) & -t->align;
+            if (!r->is_union) m->offset = (size + align - 1) & -align;
             if (m->offset + t->size > size) size = m->offset + t->size;
             bits = (int64_t)size * 8;
-            if (t->align > r->align) r->align = t->align;
+            if (align > r->align) r->align = align;
             *tail = m;
             tail = &m->next;
         }
@@ -912,7 +933,10 @@ static Type *expr(Function *f, Node *n) {
             return s->type;
         }
         Object *o = s->obj = alloc_mem(&p->function, sizeof(Object));
-        o->type = s->type = expr(f, a);
+        Node *id = NULL;
+        o->type = s->type = annotate(f, a)->type =
+            declarator(f, a->child->next, base_type(f, a->child), &id);
+        o->alignment = alignment(f, a->child, o->type, true);
         if (o->type->bound) {
             error_at(p, n->tok, "compound literal cannot have variable length");
             return s->type;
@@ -985,6 +1009,7 @@ static Type *expr(Function *f, Node *n) {
             error_at(p, n->tok, "wrong number of arguments");
     } else if (is(n, "type")) {
         Node *id;
+        if (has(a, "alignas")) error_at(p, a->tok, "invalid alignment context");
         s->type = declarator(f, b, base_type(f, a), &id);
     } else if (is(n, "cast")) {
         s->type = expr(f, a);
@@ -1157,7 +1182,7 @@ static void reserve(Function *f, Object *o, Node *d) {
         error_at(f->p, d->tok, "stack frame too large");
     else {
         f->slots += size / 8 + !!(size % 8);
-        if (o->type->align == 16) f->slots += f->slots % 2;
+        if (o->alignment == 16 || o->type->align == 16) f->slots += f->slots % 2;
     }
     o->slot = f->slots;
 }
@@ -1243,7 +1268,11 @@ static void declaration(Function *f, Node *n) {
         Node *d = init->child;
         if (!is(init, "init") || !d) { unsupported(f->p, init); continue; }
         Object *o = bind(f, d, t, specs, d->next != NULL);
-        if (!o || o->type->kind == FUNC_T) continue;
+        if (!o) continue;
+        bool infer = has(specs, "auto") && inferred(specs);
+        if (!infer && has(specs, "alignas"))
+            o->alignment = alignment(f, specs, o->type, o->type->kind != FUNC_T);
+        if (o->type->kind == FUNC_T) continue;
         if (f->depth && has(specs, "extern")) {
             if (d->next) error_at(f->p, d->tok, "block-scope extern cannot have an initializer");
             continue;
@@ -1281,10 +1310,10 @@ static void declaration(Function *f, Node *n) {
         if (d->next) {
             Init **tail = &sem(d)->init;
             initialize(f, o->type, d->next, 0, &tail);
-            if (has(specs, "auto") && inferred(specs) && sem(d)->init &&
-                sem(d)->init->expr) {
+            if (infer && sem(d)->init && sem(d)->init->expr) {
                 Type *rhs = unqualified(type(sem(d)->init->expr));
                 o->type = sem(d)->init->type = rhs->kind == ARRAY_T ? pointer(f, rhs->base) : rhs;
+                o->alignment = alignment(f, specs, o->type, true);
             }
             if (!f->depth || o->local || has(specs, "constexpr")) {
                 bool aggregate = indirect(o->type) || o->type->kind == ARRAY_T;
@@ -1482,6 +1511,7 @@ void compile_external(Parser *p, Node *n) {
         return;
     }
     Node *specs = n->child, *decl = specs->next;
+    if (has(specs, "alignas")) error_at(p, specs->tok, "invalid alignment context");
     Object *fn = bind(&f, decl, base_type(&f, specs), specs, true);
     if (!fn || fn->type->kind != FUNC_T) {
         error_at(p, decl->tok, "expected a function declarator");

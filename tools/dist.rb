@@ -7,7 +7,9 @@ Dir.mktmpdir do |dir|
   root = "#{dir}/lrcc"
   FileUtils.mkdir_p("#{root}/build/gen")
   FileUtils.mkdir_p("#{root}/tests")
-  FileUtils.cp_r(%w[Makefile Gemfile Gemfile.lock src include tools docs spec] + Dir["README.md"], root)
+  FileUtils.cp_r(%w[Makefile Gemfile Gemfile.lock src include tools spec README.md], root)
+  FileUtils.mkdir_p("#{root}/docs")
+  FileUtils.cp(%w[docs/design.md docs/procedure.md docs/impl-defined.md], "#{root}/docs")
   FileUtils.cp_r(Dir["tests/*"] - ["tests/external"], "#{root}/tests")
   %w[parser.c parser.h parser.output].each do |file|
     FileUtils.cp("build/gen/#{file}", "#{root}/build/gen")

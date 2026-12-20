@@ -21,6 +21,9 @@ Dir.mktmpdir do |dir|
   end
 
   check.call("int x;\nint y;", "i\\\nnt/**/x; // hidden\\\n also hidden\nint y;")
+  trigraphs = %q{"??= ??/ ??! ??( ??) ??< ??> ??- ??'"}
+  check.call(trigraphs, trigraphs)
+  check.call("??=define N 42\nN", "??=define N 42\nN")
   check.call(%q{u8"/* hi */" 1'000 0x1p-2 a::b}, %q{u8"/* hi */" 1'000 0x1p-2 a::b})
   check.call("int value;", "# 42 \"src.c\" 2\nint value;", "-x", "cpp-output")
   pp.call("int a;\n /* broken", bad: /:2:2: error: .*comment/)
@@ -98,6 +101,28 @@ Dir.mktmpdir do |dir|
   C
   File.binwrite(File.join(dir, "data"), "\x00\xFF\x01")
   File.binwrite(File.join(dir, "empty"), "")
+  embedded = <<~C
+    #define RES "data"
+    #define ADD(x) x,
+    int data[] = {
+    #embed RES prefix(ADD(42)) suffix(, 11)
+    };
+    int next[] = {
+    #embed RES limit(1)
+    };
+  C
+  check.call("int data[] = {\n42,0,255,1, 11\n};\nint next[] = {\n0\n};", embedded)
+  ast, err, status = Open3.capture3(compiler, "-fdump-ast", path)
+  abort "unexpected embedded data: #{ast}\n#{err}" unless status.success? &&
+      ast.scan(/\(number (\d+)\)/).flatten == %w[42 0 255 1 11 0]
+  File.write(path, "[[custom(\n#embed \"data\"\n)]] int a;\n")
+  ast, err, status = Open3.capture3(compiler, "-fdump-ast", path)
+  abort "lost attribute data: #{ast}\n#{err}" unless status.success? && ast.include?("0,255,1")
+  bytes = (0..255).to_a.pack("C*") * 256
+  File.binwrite(File.join(dir, "blob"), bytes)
+  check.call(bytes.bytes.join(","), '#embed "blob"')
+  check.call("0,1", '#embed "blob" limit(2)')
+
   check.call("1,0,255,3\n42\n42", <<~C)
     #if __has_embed("data") == __STDC_EMBED_FOUND__ && __has_embed("empty") == __STDC_EMBED_EMPTY__
     #embed "data" limit(1+1) prefix(1,) suffix(,3)

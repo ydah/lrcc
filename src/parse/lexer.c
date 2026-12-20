@@ -53,6 +53,7 @@ static Token *arguments(Parser *p, Token *first) {
     Token *t = first;
     size_t parens = 0;
     do {
+        if (t->embed) spell_embed(p, t);
         int k = kind(t);
         if (k == '(') ++parens;
         if (k == ')') --parens;
@@ -97,8 +98,9 @@ int yylex(YYSTYPE *value, YYLTYPE *loc, Parser *p) {
         *loc = p->last;
         return 0;
     }
+    if (t->embed) t = take_embed(p);
+    else p->cur = t->next;
     p->last = *loc = t;
-    p->cur = t->next;
     int k = kind(t);
     if (p->attr_depth) {
         if (k == ']') --p->attr_depth;

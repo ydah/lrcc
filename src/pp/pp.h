@@ -3,6 +3,7 @@
 
 #include "src/lrcc.h"
 #include <ctype.h>
+#include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -14,7 +15,14 @@ static inline bool ident_start(unsigned char ch) {
     return ch == '_' || isalpha(ch) || ch >= 128;
 }
 
-char *read_input(Parser *p, FILE *fp, Token *where, size_t *length);
+typedef struct Embed {
+    size_t length, index;
+    bool comma;
+    Token **cache;
+    unsigned char data[];
+} Embed;
+
+char *read_input(Parser *p, FILE *fp, Token *where, size_t limit, size_t *length);
 Token *tokenize(Parser *p, const char *file, const char *src);
 
 typedef struct Macro Macro;
@@ -47,7 +55,6 @@ void undefine(PP *pp, Token *name);
 bool defined(PP *pp, Token *name);
 void init_macros(PP *pp);
 
-#include <stdint.h>
 uintmax_t pp_evaluate(PP *pp, Token *cmd, Token *t);
 int probe(PP *pp, Token *op, Token *arg);
 #endif

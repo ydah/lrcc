@@ -206,23 +206,23 @@ int probe(PP *pp, Token *op, Token *arg) {
 }
 
 static Token *embed(PP *pp, Token *cmd, Resource *r, FILE *fp) {
-    Token head = { .next = r->prefix }, *tail = &head;
-    while (tail->next) tail = tail->next;
     size_t n = 0;
-    int byte;
-    while (n < r->limit && (byte = fgetc(fp)) != EOF) {
-        if (n++) {
-            tail = tail->next = copy(pp, cmd);
-            tail->text = ",";
-            tail->space = false;
-        }
-        tail = tail->next = number(pp, cmd, byte);
-        tail->space = false;
-    }
-    if (ferror(fp)) error_at(pp->p, cmd, "cannot read '%s'", r->path);
+    char *buf = read_input(pp->p, fp, cmd, r->limit, &n);
     fclose(fp);
-    tail->next = r->suffix;
-    Token *out = n ? head.next : r->empty;
+    Token *out = r->empty;
+    if (n) {
+        Token *payload = number(pp, cmd, (unsigned char)buf[0]);
+        payload->space = false;
+        payload->embed = reserve(pp, sizeof(Embed) + n);
+        payload->embed->length = n;
+        memcpy(payload->embed->data, buf, n);
+        payload->next = r->suffix;
+        out = r->prefix;
+        Token **end = &out;
+        while (*end) end = &(*end)->next;
+        *end = payload;
+    }
+    free(buf);
     if (out) out->bol = true;
     return out;
 }
@@ -294,7 +294,7 @@ static Token *process(PP *pp, const char *path, FILE *fp) {
     Parser *p = pp->p;
     Token at = { .file = path, .line = 1, .column = 1 };
     size_t n;
-    char *buf = read_input(p, fp, &at, &n);
+    char *buf = read_input(p, fp, &at, SIZE_MAX, &n);
     if (fp != stdin) fclose(fp);
     if (!buf) return NULL;
     p->collect_comments = p->verify && !pp->include_depth;

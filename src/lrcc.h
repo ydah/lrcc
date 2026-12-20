@@ -13,6 +13,7 @@ struct Token {
     bool bol, space;
     Token *next;
     struct Hide *hide;
+    struct Embed *embed;
 };
 
 typedef struct Node Node;
@@ -52,6 +53,8 @@ const char *intern(Parser *, const char *, size_t);
 void error_at(Parser *, Token *, const char *, ...);
 void warning_at(Parser *, Token *, const char *, ...);
 Token *preprocess(Parser *, const char *);
+Token *take_embed(Parser *);
+void spell_embed(Parser *, Token *);
 void print_tokens(FILE *, Token *, bool);
 void compile_unit_end(Parser *);
 void compile_external(Parser *, Node *);

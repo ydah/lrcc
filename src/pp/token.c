@@ -1,9 +1,10 @@
 #include "pp.h"
 
-char *read_input(Parser *p, FILE *fp, Token *where, size_t *length) {
+char *read_input(Parser *p, FILE *fp, Token *where, size_t limit, size_t *length) {
     size_t size = 8192, n = 0;
     char *buf = NULL;
     for (;;) {
+        if (size - 1 > limit) size = limit + 1;
         char *next = realloc(buf, size);
         if (!next) {
             free(buf);
@@ -17,7 +18,12 @@ char *read_input(Parser *p, FILE *fp, Token *where, size_t *length) {
             error_at(p, where, "cannot read input");
             return NULL;
         }
-        if (n < size - 1) break;
+        if (n == limit || n < size - 1) break;
+        if (size > SIZE_MAX / 2) {
+            free(buf);
+            error_at(p, where, "input too large");
+            return NULL;
+        }
         size *= 2;
     }
     buf[n] = 0;
@@ -195,6 +201,47 @@ Token *tokenize(Parser *p, const char *file, const char *src) {
     return head.next;
 }
 
+Token *take_embed(Parser *p) {
+    Token *source = p->cur;
+    Embed *e = source->embed;
+    /* Repeated values have identical spellings and source locations, and the
+       AST retains pointers to them after the lexer advances. */
+    if (!e->cache) e->cache = alloc_mem(&p->unit, 257 * sizeof *e->cache);
+    unsigned value = e->comma ? 256 : e->data[e->index++];
+    Token *t = e->cache[value];
+    if (!t) {
+        t = e->cache[value] = alloc_mem(&p->unit, sizeof *t);
+        t->file = source->file;
+        t->line = source->line;
+        t->column = source->column;
+        if (e->comma) t->text = ",";
+        else {
+            char buf[4];
+            int n = snprintf(buf, sizeof buf, "%u", value);
+            t->text = intern(p, buf, n);
+        }
+    }
+    e->comma = !e->comma;
+    if (e->index == e->length) p->cur = source->next;
+    return t;
+}
+
+/* Attribute arguments are retained as text instead of individual tokens. */
+void spell_embed(Parser *p, Token *t) {
+    Embed *e = t->embed;
+    if (e->length > SIZE_MAX / 4) {
+        error_at(p, t, "embedded attribute too large");
+        return;
+    }
+    char *buf = alloc_mem(&p->unit, 4 * e->length), *s = buf;
+    for (size_t i = 0; i < e->length; ++i) {
+        if (i) *s++ = ',';
+        s += snprintf(s, 4, "%u", (unsigned)e->data[i]);
+    }
+    t->text = buf;
+    t->embed = NULL;
+}
+
 static bool needs_space(Token *a, Token *b) {
     const char *left = a->text, *right = b->text;
     size_t n = strlen(left);
@@ -226,6 +273,9 @@ void print_tokens(FILE *out, Token *t, bool no_markers) {
         if (prev && !changed && !t->bol && (t->space || needs_space(prev, t))) fputc(' ', out);
         prev = t;
         fputs(t->text, out);
+        if (t->embed)
+            for (size_t i = 1; i < t->embed->length; ++i)
+                fprintf(out, ",%u", (unsigned)t->embed->data[i]);
         file = t->file;
         line = t->line;
     }

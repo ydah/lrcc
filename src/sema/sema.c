@@ -363,11 +363,77 @@ static bool one_of(const char *op, const char *list) {
     return false;
 }
 
+static Type *generic_selection(Function *f, Node *n) {
+    Type *control = expr(f, n->child);
+    if (control->kind == ARRAY_T) control = pointer(f, control->base);
+    if (control->kind == FUNC_T) control = pointer(f, control);
+    Node *match = NULL, *fallback = NULL;
+    for (Node *a = n->child->next; a; a = a->next) {
+        Node *item = a->child;
+        if (is(a, "default")) {
+            if (fallback) error_at(f->p, a->tok, "duplicate default association");
+            fallback = item;
+        } else {
+            Type *candidate = expr(f, item);
+            if (!candidate->size) error_at(f->p, a->tok, "expected complete object type");
+            for (Node *prev = n->child->next; prev != a; prev = prev->next)
+                if (!is(prev, "default") && compatible(candidate, type(prev->child)))
+                    error_at(f->p, a->tok, "duplicate type in generic selection");
+            item = item->next;
+            if (compatible(candidate, control)) match = item;
+        }
+        expr(f, item);
+    }
+    if (!match) match = fallback;
+    if (!match) {
+        error_at(f->p, n->tok, "no matching association in generic selection");
+        return annotate(f, n)->type;
+    }
+    // Only the selected expression is evaluated. It retains its value category.
+    Node *next = n->next;
+    *n = *match;
+    n->next = next;
+    return type(n);
+}
+
+static int64_t member_offset(Function *f, Node *n) {
+    Type *t = expr(f, n->child);
+    int64_t offset = 0;
+    for (Node *d = n->child->next; d; d = d->next) {
+        if (is(d, "subscript")) {
+            int64_t index = required_constant(f, d->child);
+            if (t->kind != ARRAY_T || index < 0 || !t->base->size ||
+                index > (INT64_MAX - offset) / t->base->size) {
+                error_at(f->p, d->tok, "invalid array designator in offsetof");
+                return 0;
+            }
+            t = t->base;
+            offset += index * t->size;
+        } else {
+            Node *id = is(d, "member") ? d->child : d;
+            Member *m = member(t, id);
+            if (!m || m->offset > INT64_MAX - offset) {
+                error_at(f->p, id->tok, "unknown member '%s' in offsetof", id->tok->text);
+                return 0;
+            }
+            t = m->type;
+            offset += m->offset;
+        }
+    }
+    return offset;
+}
+
 static Type *expr(Function *f, Node *n) {
+    if (is(n, "generic")) return generic_selection(f, n);
     Parser *p = f->p;
     Node *a = n->child, *b = a ? a->next : NULL;
     Sem *s = annotate(f, n);
-    if (is(n, "number")) {
+    if (is(n, "offsetof")) {
+        s->value = member_offset(f, n);
+        s->type = &ulong_type;
+        n->kind = "number";
+        n->child = NULL;
+    } else if (is(n, "number")) {
         s->type = number(p, n, s);
     } else if (is(n, "char")) {
         unsigned char *data;

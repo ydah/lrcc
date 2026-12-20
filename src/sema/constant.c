@@ -48,6 +48,11 @@ int literal_bytes(Parser *p, Node *n, unsigned char **bytes) {
 
 int64_t convert_integer(Type *t, int64_t value) {
     if (t->kind == BOOL_T) return !!value;
+    if (t->bits && t->bits < 64) {
+        uint64_t sign = (uint64_t)1 << (t->bits - 1);
+        uint64_t low = (uint64_t)value & (sign * 2 - 1);
+        return (int64_t)(!t->unsig && (low & sign) ? low - sign * 2 : low);
+    }
     switch (t->size) {
     case 1: return t->unsig ? (uint8_t)value : (int8_t)value;
     case 2: return t->unsig ? (uint16_t)value : (int16_t)value;

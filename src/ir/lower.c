@@ -142,7 +142,7 @@ static int expr(Function *f, Node *n) {
             if (k < fn->arity) at = fn->params[k];
             else if (at->kind == FLOAT_T) at = &double_type;
             else if (at->kind == ARRAY_T || at->kind == FUNC_T) at = &long_type;
-            else if (at->kind != RECORD_T && at->size < 4) at = &int_type;
+            else if (at->kind != RECORD_T && at->size < 4 && !at->bits) at = &int_type;
             types[k] = at;
             args[k] = converted(f, arg, at);
         }
@@ -193,9 +193,9 @@ static int expr(Function *f, Node *n) {
         if (yp) x = scale(f, x, ty->base->size);
     }
     Type *calc = sem(n)->op_type;
-    if (calc->kind == FLOAT_T) {
+    if (calc->kind == FLOAT_T || calc->bits) {
         x = convert(f, x, tx, calc);
-        y = convert(f, y, ty, calc);
+        if (strcmp(op, "<<") && strcmp(op, ">>")) y = convert(f, y, ty, calc);
     }
     int result = emit(f, op, calc, x, y)->dest;
     return assign ? store(f, t, addr, convert(f, result, calc, t)) : result;

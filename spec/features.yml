@@ -41,7 +41,7 @@
   area: Lexical filter, semantics, IR, runtime
   phase: P5 (up to 64 bits), P7 (all widths)
   status: partial
-  test: tests/parse/c23/declarations.c
+  test: tests/run/bitint.c
 - feature: "Binary constants with `0b`"
   area: Lexical filter
   phase: P4

@@ -4,6 +4,11 @@
 
 static void normalize(FILE *out, Type *t) {
     if (t->kind == RECORD_T) return;
+    if (t->bits && t->bits < 64) {
+        int shift = 64 - t->bits;
+        fprintf(out, "\tshlq $%d, %%rax\n\t%sq $%d, %%rax\n", shift, t->unsig ? "shr" : "sar", shift);
+        return;
+    }
     if (t->kind == FLOAT_T && t->size == 4) fputs("\tmovl %eax, %eax\n", out);
     else if (t->kind == BOOL_T) fputs("\ttestq %rax, %rax\n\tsetne %al\n\tmovzbl %al, %eax\n", out);
     else if (t->size == 1) fputs(t->unsig ? "\tmovzbq %al, %rax\n" : "\tmovsbq %al, %rax\n", out);

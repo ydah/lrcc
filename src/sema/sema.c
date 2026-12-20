@@ -58,12 +58,26 @@ static bool has(Node *specs, const char *kind) {
     return false;
 }
 
+static Type *bitint(Function *f, Node *n, int64_t bits, bool unsig) {
+    if (bits < (unsig ? 1 : 2) || bits > 64) {
+        error_at(f->p, n->tok, "invalid _BitInt width");
+        return &int_type;
+    }
+    int bytes = 1;
+    while (bytes * 8 < bits) bytes *= 2;
+    Type *t = derived(f, NULL, INT_T, bytes);
+    t->bits = (int)bits;
+    t->unsig = unsig;
+    return t;
+}
+
 static Type *base_type(Function *f, Node *specs) {
     int size = 4;
     bool unsig = has(specs, "unsigned");
     for (Node *s = specs->child; s; s = s->next) {
         if (is(s, "struct") || is(s, "union")) return record(f, s);
         if (is(s, "enum")) return enumeration(f, s);
+        if (is(s, "_BitInt")) return bitint(f, s, required_constant(f, s->child), unsig);
         if (is(s, "typeof") || is(s, "typeof_unqual")) return expr(f, s->child);
         if (is(s, "void")) return &void_type;
         if (is(s, "float")) return &float_type;
@@ -91,7 +105,8 @@ static Type *base_type(Function *f, Node *specs) {
     return t;
 }
 
-static Type *number(Parser *p, Node *n, Sem *s) {
+static Type *number(Function *f, Node *n, Sem *s) {
+    Parser *p = f->p;
     const char *str = n->tok->text;
     char *buf = alloc_mem(&p->function, strlen(str) + 1);
     size_t len = 0;
@@ -119,6 +134,15 @@ static Type *number(Parser *p, Node *n, Sem *s) {
         error_at(p, n->tok, "invalid integer constant");
     bool u = *end == 'u' || *end == 'U';
     if (u) end++;
+    if (!strncmp(end, "wb", 2) || !strncmp(end, "WB", 2)) {
+        end += 2;
+        if (!u && (*end == 'u' || *end == 'U')) u = true, end++;
+        if (*end) error_at(p, n->tok, "invalid integer suffix");
+        int bits = 1;
+        for (uint64_t high = v >> 1; high; high >>= 1) bits++;
+        s->value = (int64_t)v;
+        return bitint(f, n, bits + !u, u);
+    }
     bool wide = *end == 'l' || *end == 'L';
     if (wide) {
         if (end[0] == end[1]) end++;
@@ -178,7 +202,7 @@ static Type *declarator(Function *f, Node *d, Type *t, Node **id) {
 
 static bool compatible(Type *a, Type *b) {
     if (a == b) return true;
-    if (a->kind != b->kind || a->unsig != b->unsig) return false;
+    if (a->kind != b->kind || a->unsig != b->unsig || a->bits != b->bits) return false;
     if (a->kind == RECORD_T) return false;
     if (a->size != b->size && !(a->kind == ARRAY_T && (!a->size || !b->size))) return false;
     if (a->kind == FUNC_T) {
@@ -223,13 +247,21 @@ static Object *bind(Function *f, Node *d, Type *t, Node *specs, bool definition)
     return o;
 }
 
-static Type *promote(Type *t) { return t->size < 4 ? &int_type : t; }
+static Type *promote(Type *t) { return t->size < 4 && !t->bits ? &int_type : t; }
 
 static Type *common(Type *x, Type *y) {
     if (x->kind == FLOAT_T || y->kind == FLOAT_T)
         return x == &double_type || y == &double_type ? &double_type : &float_type;
     x = promote(x);
     y = promote(y);
+    if (x->bits || y->bits) {
+        int a = x->bits ? x->bits : x->size * 8;
+        int b = y->bits ? y->bits : y->size * 8;
+        if (a != b) return a > b ? x : y;
+        if (x->unsig != y->unsig && x->bits != y->bits)
+            return a == 32 ? &uint_type : &ulong_type;
+        if (x->bits != y->bits) return x->bits ? y : x;
+    }
     if (x->size != y->size) return x->size > y->size ? x : y;
     return x->unsig ? x : y;
 }
@@ -500,7 +532,7 @@ static Type *expr(Function *f, Node *n) {
         n->kind = "number";
         n->child = NULL;
     } else if (is(n, "number")) {
-        s->type = number(p, n, s);
+        s->type = number(f, n, s);
     } else if (is(n, "char")) {
         unsigned char *data;
         int count = literal_bytes(p, n, &data);

@@ -91,10 +91,12 @@ typedef struct {
     const char *path;
     int found;
     size_t limit;
+    bool words;
     Token *prefix, *suffix, *empty;
 } Resource;
 
 static bool parameter(Token *t, const char *name) {
+    if (!t) return false;
     if (is(t, name)) return true;
     size_t n = strlen(name);
     return strlen(t->text) == n + 4 && !strncmp(t->text, "__", 2)
@@ -109,6 +111,10 @@ static bool parameters(PP *pp, Resource *r, Token *t, bool query) {
         else if (parameter(t, "prefix")) field = 2;
         else if (parameter(t, "suffix")) field = 4;
         else if (parameter(t, "if_empty")) field = 8;
+        else if (is(t, "lrcc") && is(t->next, "::") && parameter(t->next->next, "width")) {
+            field = 16;
+            t = t->next->next;
+        }
         else {
             if (!query) error_at(pp->p, t, "unsupported embed parameter '%s'", t->text);
             return false;
@@ -137,7 +143,15 @@ static bool parameters(PP *pp, Resource *r, Token *t, bool query) {
             if (r->limit > INTMAX_MAX) error_at(pp->p, t, "negative embed limit");
         } else if (field == 2) r->prefix = body;
         else if (field == 4) r->suffix = body;
-        else r->empty = body;
+        else if (field == 8) r->empty = body;
+        else {
+            uintmax_t width = pp_evaluate(pp, t, body);
+            if (width != 8 && width != 16) {
+                if (!query) error_at(pp->p, t, "embed width must be 8 or 16");
+                return false;
+            }
+            r->words = width == 16;
+        }
         t = next;
     }
     return true;
@@ -169,6 +183,7 @@ static FILE *resource(PP *pp, Token *op, Token *arg, Resource *r, bool query) {
     if (is(op, "embed") || is(op, "__has_embed")) {
         r->limit = SIZE_MAX;
         if (!parameters(pp, r, arg, query)) return NULL;
+        if (r->words && r->limit != SIZE_MAX) r->limit *= 2;
     } else if (arg) {
         error_at(pp->p, arg, "unexpected token after header name");
         return NULL;
@@ -201,6 +216,13 @@ int probe(PP *pp, Token *op, Token *arg) {
     FILE *fp = resource(pp, op, arg, &r, true);
     if (!fp) return 0;
     int result = is(op, "__has_embed") && (!r.limit || fgetc(fp) == EOF) ? 2 : 1;
+    if (r.words && result == 1) {
+        if (fseek(fp, 0, SEEK_END)) result = 0;
+        else {
+            long n = ftell(fp);
+            if (n < 0 || ((size_t)n <= r.limit && n % 2)) result = 0;
+        }
+    }
     fclose(fp);
     return result;
 }
@@ -210,7 +232,23 @@ static Token *embed(PP *pp, Token *cmd, Resource *r, FILE *fp) {
     char *buf = read_input(pp->p, fp, cmd, r->limit, &n);
     fclose(fp);
     Token *out = r->empty;
-    if (n) {
+    if (r->words && n % 2)
+        error_at(pp->p, cmd, "resource width is not divisible by embed element width");
+    else if (n && r->words) {
+        out = r->prefix;
+        Token **end = &out;
+        while (*end) end = &(*end)->next;
+        for (size_t i = 0; i < n; i += 2) {
+            if (i) {
+                *end = copy(pp, cmd);
+                (*end)->text = ",";
+                end = &(*end)->next;
+            }
+            *end = number(pp, cmd, (unsigned char)buf[i] | ((unsigned char)buf[i + 1] << 8));
+            end = &(*end)->next;
+        }
+        *end = r->suffix;
+    } else if (n) {
         Token *payload = number(pp, cmd, (unsigned char)buf[0]);
         payload->space = false;
         payload->embed = reserve(pp, sizeof(Embed) + n);

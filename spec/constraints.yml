@@ -717,10 +717,16 @@
   invalid: tests/constraints/unknown_embed.c
 - paragraph: 6.10.4.1p5
   summary: Empty resource definition
+  diagnostic: static assertion failed
+  valid: tests/run/directives.c
+  invalid: tests/constraints/empty-resource.c
   functional: tests/run/directives.c
 - paragraph: 6.10.4.1p6
   summary: Resource width must be divisible by element width
-  functional: tests/run/directives.c
+  diagnostic: resource width is not divisible by embed element width
+  valid: tests/run/embed-width.c
+  invalid: tests/constraints/embed-width.c
+  functional: tests/run/embed-width.c
 - paragraph: 6.10.4.2p1
   summary: Single nonnegative constant limit
   diagnostic: negative embed limit

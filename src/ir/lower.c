@@ -250,6 +250,7 @@ void lower(Function *f, Node *params, Node *body) {
     }
     stmt(f, body);
     if (!f->last || strcmp(f->last->op, "ret")) emit(f, "ret", NULL, 0, 0);
+    if (f->p->optimize) fold_constants(f);
     if (f->p->dump_ir) dump(f);
     else emit_x86(f);
 }

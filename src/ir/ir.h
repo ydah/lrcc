@@ -20,7 +20,8 @@ typedef struct Member {
 struct Type {
     enum { VOID_T, BOOL_T, INT_T, PTR_T, ARRAY_T, FUNC_T, RECORD_T } kind;
     int size, align;
-    bool unsig, is_union;
+    bool unsig, is_union, variadic;
+    int arity;
     Member *members;
     Type *base;
 };
@@ -90,6 +91,7 @@ typedef struct {
 } Function;
 
 extern Type int_type, long_type;
+void fold_constants(Function *);
 void lower(Function *, Node *params, Node *body);
 void emit_x86(Function *);
 void emit_object(Parser *, Object *);

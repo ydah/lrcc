@@ -1,5 +1,8 @@
 require "yaml"
 
+strict = ARGV.delete("--strict")
+abort "usage: ruby tools/conformance.rb [--strict] [compiler]" if ARGV.size > 1
+cc = ARGV.fetch(0, "build/lrcc")
 features = YAML.safe_load_file("spec/features.yml")
 constraints = YAML.safe_load_file("spec/constraints.yml")
 problems = []
@@ -8,16 +11,34 @@ features.each do |f|
   paths = [f.fetch("test"), *f["additional_tests"]]
   problems << f["feature"] unless paths.all? { |path| File.file?(path) }
 end
+
+ids = constraints.map { |row| row.fetch("paragraph") }
+abort "Incomplete or duplicate N3220 paragraphs" unless ids.uniq.size == 159 && ids.size == 159
+gaps = []
+checks = []
 constraints.each do |row|
-  bad = row.fetch("invalid")
-  next if File.file?(row.fetch("valid")) && File.file?(bad) &&
-          File.read(bad).include?("expected-error {{#{row.fetch('diagnostic')}}}")
-  problems << row["paragraph"]
+  id = row.fetch("paragraph")
+  if row.slice("valid", "invalid", "diagnostic").empty?
+    gaps << "#{id} #{row.fetch('summary')}"
+    next
+  end
+  good, bad, diagnostic = row.fetch_values("valid", "invalid", "diagnostic")
+  unless File.file?(good) && File.file?(bad) && File.read(bad).include?("expected-error {{#{diagnostic}}}")
+    problems << id
+    next
+  end
+  checks << ["-S", "-o", File::NULL, good] << ["-verify", bad]
+end
+
+abort "Missing diagnostic or test links\n#{problems.join("\n")}" unless problems.empty?
+checks.uniq.each do |args|
+  abort "Failed: #{args.last}" unless system(cc, *args)
 end
 puts "C23 features (design appendix B)"
 features.group_by { |f| f["status"] }.each do |status, rows|
   puts "  #{status} #{rows.size}"
   rows.each { |row| puts "    #{row['feature']}" } unless status == "implemented"
 end
-puts "Tracking #{constraints.size} N3220 constraint paragraphs. Inventory incomplete."
-abort "Missing diagnostic or test links\n#{problems.join("\n")}" unless problems.empty?
+puts "N3220 paragraphs with a passing diagnostic and valid example: #{ids.size - gaps.size}/#{ids.size}"
+puts "Missing test pairs: #{gaps.size}", gaps
+exit 1 if strict && !gaps.empty?

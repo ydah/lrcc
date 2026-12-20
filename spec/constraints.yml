@@ -1,17 +1,570 @@
-# N3220. This inventory covers only the listed paragraphs.
+# N3220 Constraints headings, excluding EXAMPLE and NOTE paragraphs.
+# Check IDs with tools/extract_constraints.rb and pdftotext -layout.
+---
+- paragraph: 6.4p2
+  summary: Preprocessing tokens must form valid C tokens
+  diagnostic: invalid integer suffix
+  valid: tests/run/bitint.c
+  invalid: tests/sema/literals.c
+- paragraph: 6.4.3p2
+  summary: Permitted code points for universal character names
+  diagnostic: invalid code point in identifier
+  valid: tests/run/directives.c
+  invalid: tests/constraints/ucn.c
+- paragraph: 6.4.4.1p2
+  summary: Constants must fit their types
+  diagnostic: invalid integer constant
+  valid: tests/run/conversion.c
+  invalid: tests/sema/literals.c
+- paragraph: 6.4.4.3p2
+  summary: Hexadecimal floats exclude decimal suffixes
+  diagnostic: invalid or unsupported floating constant
+  valid: tests/run/floating.c
+  invalid: tests/sema/literals.c
+- paragraph: 6.4.4.5p9
+  summary: Range of octal and hexadecimal character escapes
+- paragraph: 6.4.4.5p10
+  summary: Single-character requirement for UTF character constants
+  diagnostic: expected a single character
+  valid: tests/run/directives.c
+  invalid: tests/sema/literals.c
+- paragraph: 6.4.5p2
+  summary: Matching prefixes on adjacent prefixed strings
+- paragraph: 6.5.2p2
+  summary: Visible object or function declaration for identifier
+  diagnostic: undeclared identifier
+  valid: tests/run/integer.c
+  invalid: tests/sema/scope.c
+- paragraph: 6.5.2.1p2
+  summary: Generic association types, uniqueness and match
+  diagnostic: duplicate type
+  valid: tests/run/generic.c
+  invalid: tests/sema/generic.c
+- paragraph: 6.5.3.2p1
+  summary: Subscript requires a pointer and an integer
+  diagnostic: expected a pointer
+  valid: tests/run/indirection.c
+  invalid: tests/sema/operators.c
+- paragraph: 6.5.3.3p1
+  summary: Callable expression and return type
+  diagnostic: called object is not a function
+  valid: tests/run/callback.c
+  invalid: tests/sema/operators.c
+- paragraph: 6.5.3.3p2
+  summary: Argument count and assignment compatibility
+  diagnostic: wrong number of arguments
+  valid: tests/run/calls.c
+  invalid: tests/sema/types.c
+- paragraph: 6.5.3.4p1
+  summary: Dot selects a member of a record
+  diagnostic: unknown member
+  valid: tests/run/aggregate.c
+  invalid: tests/sema/operators.c
+- paragraph: 6.5.3.4p2
+  summary: Arrow selects a member through a record pointer
+  diagnostic: unknown member
+  valid: tests/run/aggregate.c
+  invalid: tests/sema/operators.c
+- paragraph: 6.5.3.5p1
+  summary: Eligible modifiable operand for postfix updates
+  diagnostic: modifiable lvalue
+  valid: tests/run/integer.c
+  invalid: tests/sema/operators.c
+- paragraph: 6.5.3.6p2
+  summary: Compound literal type must permit a fixed object
+  diagnostic: object has incomplete type
+  valid: tests/run/compound.c
+  invalid: tests/sema/declarations.c
+- paragraph: 6.5.3.6p3
+  summary: Initialization rules apply to compound literals
+  diagnostic: excess initializer
+  valid: tests/run/compound.c
+  invalid: tests/sema/operators.c
+- paragraph: 6.5.3.6p4
+  summary: Compound literal must allow an equivalent definition at its scope
+- paragraph: 6.5.4.1p1
+  summary: Eligible modifiable operand for prefix updates
+  diagnostic: modifiable lvalue
+  valid: tests/run/integer.c
+  invalid: tests/sema/operators.c
+- paragraph: 6.5.4.2p1
+  summary: Addressable operand for unary ampersand
+  diagnostic: expected an lvalue
+  valid: tests/run/aggregate.c
+  invalid: tests/sema/operators.c
+- paragraph: 6.5.4.2p2
+  summary: Indirection requires a pointer
+  diagnostic: expected a pointer
+  valid: tests/run/indirection.c
+  invalid: tests/sema/operators.c
+- paragraph: 6.5.4.3p1
+  summary: Operand categories for unary arithmetic and negation
+  diagnostic: invalid operand for ~
+  valid: tests/run/operators.c
+  invalid: tests/sema/operators.c
+- paragraph: 6.5.4.4p1
+  summary: Complete object types for size and alignment, excluding bit-fields
+  diagnostic: incomplete type
+  valid: tests/run/layout.c
+  invalid: tests/sema/operators.c
+- paragraph: 6.5.5p2
+  summary: Scalar conversions or conversion to void
+  diagnostic: invalid cast involving a record
+  valid: tests/run/conversion.c
+  invalid: tests/sema/operators.c
+- paragraph: 6.5.5p3
+  summary: Explicit cast required for non-assignment pointer conversions
+- paragraph: 6.5.5p4
+  summary: No pointer conversions to or from floating types
+- paragraph: 6.5.6p2
+  summary: Arithmetic operands for multiplication and division, integers for remainder
+  diagnostic: invalid operands
+  valid: tests/run/arithmetic.c
+  invalid: tests/sema/float.c
+- paragraph: 6.5.6p3
+  summary: Decimal floating operand restrictions on products and quotients
+- paragraph: 6.5.7p2
+  summary: Addition of numbers or pointer and integer
+  diagnostic: invalid operands
+  valid: tests/run/indirection.c
+  invalid: tests/sema/types.c
+- paragraph: 6.5.7p3
+  summary: Permitted numeric and pointer subtraction
+  diagnostic: invalid operands for pointer arithmetic
+  valid: tests/run/operators.c
+  invalid: tests/sema/operators.c
+- paragraph: 6.5.7p4
+  summary: Decimal floating operand restrictions on addition and subtraction
+- paragraph: 6.5.8p2
+  summary: Integer operands for shifts
+  diagnostic: invalid operands for floating-point operation
+  valid: tests/run/integer.c
+  invalid: tests/sema/operators.c
+- paragraph: 6.5.9p2
+  summary: Comparable operands for ordering
+  diagnostic: invalid record operands
+  valid: tests/run/operators.c
+  invalid: tests/sema/operators.c
+- paragraph: 6.5.9p3
+  summary: Decimal floating operand restrictions on ordering
+- paragraph: 6.5.10p2
+  summary: Comparable operands for equality
+  diagnostic: invalid record operands
+  valid: tests/run/operators.c
+  invalid: tests/sema/operators.c
+- paragraph: 6.5.10p3
+  summary: Decimal floating operand restrictions on equality
+- paragraph: 6.5.11p2
+  summary: Integer operands for bitwise AND
+  diagnostic: invalid operands for floating-point operation
+  valid: tests/run/integer.c
+  invalid: tests/sema/operators.c
+- paragraph: 6.5.12p2
+  summary: Integer operands for bitwise XOR
+  diagnostic: invalid operands for floating-point operation
+  valid: tests/run/integer.c
+  invalid: tests/sema/operators.c
+- paragraph: 6.5.13p2
+  summary: Integer operands for bitwise OR
+  diagnostic: invalid operands for floating-point operation
+  valid: tests/run/integer.c
+  invalid: tests/sema/operators.c
+- paragraph: 6.5.14p2
+  summary: Scalar operands for logical AND
+  diagnostic: invalid record operands
+  valid: tests/run/integer.c
+  invalid: tests/sema/operators.c
+- paragraph: 6.5.15p2
+  summary: Scalar operands for logical OR
+  diagnostic: invalid record operands
+  valid: tests/run/integer.c
+  invalid: tests/sema/operators.c
+- paragraph: 6.5.16p2
+  summary: Scalar condition in conditional expression
+- paragraph: 6.5.16p3
+  summary: Compatible alternatives in conditional expression
+  diagnostic: incompatible record types
+  valid: tests/run/operators.c
+  invalid: tests/sema/operators.c
+- paragraph: 6.5.16p4
+  summary: Decimal floating operand restrictions on conditional alternatives
 - paragraph: 6.5.17.1p2
+  summary: Assignable left operand
   diagnostic: modifiable lvalue
   valid: tests/run/integer.c
   invalid: tests/sema/scope.c
+- paragraph: 6.5.17.2p1
+  summary: Assignment type compatibility
+  diagnostic: incompatible record
+  valid: tests/run/records.c
+  invalid: tests/sema/record.c
+- paragraph: 6.5.17.3p1
+  summary: Compound addition and subtraction operand pairs
+  diagnostic: invalid operands for pointer arithmetic
+  valid: tests/run/operators.c
+  invalid: tests/sema/operators.c
+- paragraph: 6.5.17.3p2
+  summary: Operand restrictions on other compound assignments
+  diagnostic: invalid operands for floating-point operation
+  valid: tests/run/operators.c
+  invalid: tests/sema/operators.c
+- paragraph: 6.5.17.3p3
+  summary: Decimal floating operand restrictions on compound assignments
+- paragraph: 6.6p3
+  summary: Excluded operators in evaluated constant expressions
+  diagnostic: expected an integer constant expression
+  valid: tests/run/c23.c
+  invalid: tests/sema/declarations.c
+- paragraph: 6.6p4
+  summary: Constant expression result must be representable
+- paragraph: 6.7.1p2
+  summary: Declarations without declarators must introduce a tag or enumerators
+- paragraph: 6.7.1p4
+  summary: Redeclarations of names without linkage
+  diagnostic: redefinition
+  valid: tests/run/integer.c
+  invalid: tests/sema/scope.c
+- paragraph: 6.7.1p5
+  summary: Compatible types across same-scope declarations
+  diagnostic: conflicting types
+  valid: tests/run/layout.c
+  invalid: tests/sema/types.c
+- paragraph: 6.7.2p2
+  summary: Permitted combinations of storage classes
+- paragraph: 6.7.2p3
+  summary: Consistent thread_local declarations and block scope restrictions
+- paragraph: 6.7.2p4
+  summary: Function and file-scope restrictions on thread_local and auto
+- paragraph: 6.7.2p5
+  summary: Required initializer, exact values and eligible types for constexpr
+  diagnostic: requires an initializer
+  valid: tests/run/c23.c
+  invalid: tests/sema/constant.c
+- paragraph: 6.7.2p6
+  summary: Type-specific constexpr initializer restrictions
+  diagnostic: initializer is not a constant expression
+  valid: tests/run/c23.c
+  invalid: tests/sema/declarations.c
+- paragraph: 6.7.3.1p2
+  summary: Required and permitted type specifier combinations
+- paragraph: 6.7.3.1p3
+  summary: Conditional support for complex and decimal floating types
+- paragraph: 6.7.3.1p4
+  summary: Integer constant width and range of _BitInt
+  diagnostic: invalid _BitInt width
+  valid: tests/run/bitint.c
+  invalid: tests/sema/bitint.c
+- paragraph: 6.7.3.2p2
+  summary: Member declarations need declarators except for anonymous records
+- paragraph: 6.7.3.2p3
+  summary: Complete member types and flexible array placement
+  diagnostic: invalid member
+  valid: tests/run/layout.c
+  invalid: tests/sema/layout.c
+- paragraph: 6.7.3.2p4
+  summary: Bit-field width and zero-width fields
+- paragraph: 6.7.3.2p5
+  summary: Permitted bit-field types
+- paragraph: 6.7.3.2p6
+  summary: Attributes require a record definition
+- paragraph: 6.7.3.3p3
+  summary: Enumerators fit the fixed base type
+  diagnostic: enumerator out of range
+  valid: tests/run/enum.c
+  invalid: tests/sema/enum.c
+- paragraph: 6.7.3.3p4
+  summary: Integer constant values and common range for ordinary enumerators
+  diagnostic: expected an integer constant expression
+  valid: tests/run/enum.c
+  invalid: tests/sema/declarations.c
+- paragraph: 6.7.3.3p5
+  summary: Parsing and eligibility of enum base types
+  diagnostic: invalid enum base
+  valid: tests/run/enum.c
+  invalid: tests/sema/declarations.c
+- paragraph: 6.7.3.3p6
+  summary: Permitted forms of enum declarations with fixed base
+- paragraph: 6.7.3.3p7
+  summary: Consistent fixed base on enum redeclaration
+  diagnostic: conflicting enum base
+  valid: tests/run/enum.c
+  invalid: tests/sema/enum.c
+- paragraph: 6.7.3.3p8
+  summary: Fixed base must accompany the definition whenever specified
+- paragraph: 6.7.3.4p1
+  summary: Consistent tag kind and compatible definitions
+- paragraph: 6.7.3.4p2
+  summary: Bare enum tags require a complete type
+- paragraph: 6.7.3.4p3
+  summary: No attributes on bare record tags
+- paragraph: 6.7.3.5p2
+  summary: Atomic type specifiers require atomic support
+- paragraph: 6.7.3.5p3
+  summary: Eligible operand types for atomic specifiers
+- paragraph: 6.7.3.6p3
+  summary: No typeof applied to bit-fields
+- paragraph: 6.7.4.1p2
+  summary: Eligible pointer or array types for restrict
+- paragraph: 6.7.4.1p3
+  summary: Atomic qualifier requires atomic support
+- paragraph: 6.7.4.1p4
+  summary: No atomic qualification of functions or arrays
+- paragraph: 6.7.5p2
+  summary: Function specifiers apply only to declared functions
+- paragraph: 6.7.5p3
+  summary: Linkage and static storage restrictions in external inline definitions
+- paragraph: 6.7.5p4
+  summary: No function specifier on hosted main
+- paragraph: 6.7.6p2
+  summary: Permitted contexts for alignment specifiers
+- paragraph: 6.7.6p3
+  summary: Constant valid alignment or zero
+- paragraph: 6.7.6p4
+  summary: Extended alignment must be supported for the declared object
+- paragraph: 6.7.6p5
+  summary: Combined alignment cannot weaken natural alignment
+- paragraph: 6.7.7.3p1
+  summary: Array bounds, element types and parameter qualifiers
+- paragraph: 6.7.7.3p2
+  summary: Scope, storage and linkage of variably modified types
+- paragraph: 6.7.7.4p1
+  summary: Functions cannot return arrays or functions
+  diagnostic: invalid function return type
+  valid: tests/run/callback.c
+  invalid: tests/sema/declarations.c
+- paragraph: 6.7.7.4p2
+  summary: Only register storage class on parameters
+- paragraph: 6.7.7.4p3
+  summary: Adjusted parameter types in definitions must be complete
+  diagnostic: object has incomplete type
+  valid: tests/run/records.c
+  invalid: tests/sema/declarations.c
+- paragraph: 6.7.9p2
+  summary: Variably modified typedefs require block scope
+- paragraph: 6.7.10p1
+  summary: Inference requires auto
+- paragraph: 6.7.11p3
+  summary: Initializers cannot exceed the target object
+  diagnostic: excess initializer
+  valid: tests/run/aggregate.c
+  invalid: tests/sema/init.c
+- paragraph: 6.7.11p4
+  summary: Complete object or unsized array and permitted empty initializers
+- paragraph: 6.7.11p5
+  summary: Constant initialization for static, thread and constexpr objects
+  diagnostic: initializer is not a constant expression
+  valid: tests/run/static.c
+  invalid: tests/sema/static.c
+- paragraph: 6.7.11p6
+  summary: No initializer for block-scope declarations with linkage
+- paragraph: 6.7.11p7
+  summary: Array designator requires constant integer index
+  diagnostic: expected an integer constant expression
+  valid: tests/run/aggregate.c
+  invalid: tests/sema/declarations.c
+- paragraph: 6.7.11p8
+  summary: Member designator names an existing field
+  diagnostic: unknown member
+  valid: tests/run/aggregate.c
+  invalid: tests/sema/declarations.c
+- paragraph: 6.7.12p2
+  summary: Static assertion condition must hold
+  diagnostic: static assertion failed
+  valid: tests/run/c23.c
+  invalid: tests/sema/constant.c
+- paragraph: 6.7.13.2p2
+  summary: Standard attribute names
+- paragraph: 6.7.13.3p1
+  summary: Targets and optional string argument for nodiscard
+- paragraph: 6.7.13.4p1
+  summary: Targets of maybe_unused and prohibition of arguments
+- paragraph: 6.7.13.5p1
+  summary: Eligible declarations for deprecated
+- paragraph: 6.7.13.5p2
+  summary: Optional string argument for deprecated
+- paragraph: 6.7.13.6p1
+  summary: Placement of fallthrough before a switch label
+- paragraph: 6.7.13.7p2
+  summary: noreturn applies only to functions and takes no arguments
+- paragraph: 6.7.13.8.1p1
+  summary: Recognized function type attributes
+- paragraph: 6.7.13.8.1p2
+  summary: Placement of function type attributes and absence of arguments
+- paragraph: 6.8.2p2
+  summary: Case and default labels require a switch
+  diagnostic: outside switch
+  valid: tests/run/switch.c
+  invalid: tests/sema/declarations.c
+- paragraph: 6.8.2p3
+  summary: Unique labels in each function
+  diagnostic: duplicate label
+  valid: tests/run/switch.c
+  invalid: tests/sema/declarations.c
+- paragraph: 6.8.5.2p1
+  summary: Scalar if condition
+- paragraph: 6.8.5.3p1
+  summary: Integer switch condition
+  diagnostic: switch requires an integer
+  valid: tests/run/switch.c
+  invalid: tests/sema/declarations.c
+- paragraph: 6.8.5.3p2
+  summary: Switch cannot jump into scope of a variably modified type
+- paragraph: 6.8.5.3p3
+  summary: Unique case constants and at most one default
+  diagnostic: duplicate case
+  valid: tests/run/switch.c
+  invalid: tests/sema/switch.c
+- paragraph: 6.8.6.1p2
+  summary: Scalar loop condition
+- paragraph: 6.8.7.2p1
+  summary: Defined goto target and no jump into variably modified scope
+  diagnostic: undefined label
+  valid: tests/run/switch.c
+  invalid: tests/sema/switch.c
 - paragraph: 6.8.7.3p1
+  summary: Loop context for continue
   diagnostic: continue outside
   valid: tests/run/integer.c
   invalid: tests/sema/scope.c
 - paragraph: 6.8.7.4p1
+  summary: Switch or loop context for break
   diagnostic: break outside
   valid: tests/run/switch.c
   invalid: tests/sema/scope.c
 - paragraph: 6.8.7.5p1
+  summary: Return value presence matches function result
   diagnostic: must return a value
   valid: tests/run/return.c
   invalid: tests/sema/return.c
+- paragraph: 6.9.1p2
+  summary: External declaration restrictions on register and auto
+- paragraph: 6.9.1p3
+  summary: Definition count for identifiers with internal linkage
+  diagnostic: redefinition
+  valid: tests/run/globals.c
+  invalid: tests/sema/declarations.c
+- paragraph: 6.9.2p2
+  summary: Function definition requires a function declarator
+- paragraph: 6.9.2p3
+  summary: Void or complete non-array return type
+  diagnostic: invalid function return type
+  valid: tests/run/return.c
+  invalid: tests/sema/declarations.c
+- paragraph: 6.9.2p4
+  summary: Permitted storage classes on function definitions
+- paragraph: 6.9.2p5
+  summary: Sole void parameter must be unnamed
+  diagnostic: void must be the only unnamed parameter
+  valid: tests/run/unnamed.c
+  invalid: tests/sema/declarations.c
+- paragraph: 6.9.2p6
+  summary: No unspecified VLA size in function definitions
+- paragraph: 6.10.1p8
+  summary: Permitted whitespace in preprocessing directives
+- paragraph: 6.10.1p9
+  summary: Recognized preprocessing parameters
+  diagnostic: unsupported embed parameter
+  valid: tests/run/directives.c
+  invalid: tests/constraints/parameter_name.c
+- paragraph: 6.10.2p3
+  summary: Constant controlling expression in preprocessing
+  diagnostic: division by zero
+  valid: tests/run/macro.c
+  invalid: tests/constraints/condition.c
+- paragraph: 6.10.2p4
+  summary: Defined macro query result
+- paragraph: 6.10.2p5
+  summary: Order of forms and expansion in header and resource queries
+- paragraph: 6.10.2p6
+  summary: Header query syntax and search
+  diagnostic: expected header name
+  valid: tests/run/directives.c
+  invalid: tests/constraints/has_include.c
+- paragraph: 6.10.2p7
+  summary: Resource query syntax and search
+  diagnostic: expected header name
+  valid: tests/run/directives.c
+  invalid: tests/constraints/has_embed.c
+- paragraph: 6.10.2p9
+  summary: Attribute query syntax and result
+- paragraph: 6.10.2p10
+  summary: Remaining conditional preprocessing tokens must be valid
+  diagnostic: invalid preprocessing integer
+  valid: tests/run/macro.c
+  invalid: tests/constraints/token.c
+- paragraph: 6.10.3p1
+  summary: Included file must be available for processing
+  diagnostic: cannot open
+  valid: tests/run/c23.c
+  invalid: tests/constraints/include.c
+- paragraph: 6.10.4.1p3
+  summary: Embeddable binary resource
+  diagnostic: cannot open
+  valid: tests/run/directives.c
+  invalid: tests/constraints/embed.c
+- paragraph: 6.10.4.1p4
+  summary: Implementation-defined embedding parameters and effects
+- paragraph: 6.10.4.1p5
+  summary: Empty resource definition
+- paragraph: 6.10.4.1p6
+  summary: Resource width must be divisible by element width
+- paragraph: 6.10.4.2p1
+  summary: Single nonnegative constant limit
+  diagnostic: negative embed limit
+  valid: tests/run/directives.c
+  invalid: tests/constraints/limit.c
+- paragraph: 6.10.4.2p2
+  summary: No defined token in limit
+- paragraph: 6.10.4.3p1
+  summary: Single balanced suffix parameter
+  diagnostic: invalid embed parameter
+  valid: tests/run/directives.c
+  invalid: tests/constraints/suffix.c
+- paragraph: 6.10.4.4p1
+  summary: Single balanced prefix parameter
+  diagnostic: invalid embed parameter
+  valid: tests/run/directives.c
+  invalid: tests/constraints/prefix.c
+- paragraph: 6.10.4.5p1
+  summary: Single balanced if_empty parameter
+  diagnostic: invalid embed parameter
+  valid: tests/run/directives.c
+  invalid: tests/constraints/if_empty.c
+- paragraph: 6.10.5p1
+  summary: Replacement list identity including whitespace separation
+- paragraph: 6.10.5p2
+  summary: Conditions for redefining an existing macro
+- paragraph: 6.10.5p3
+  summary: Separator before object-like replacement list
+- paragraph: 6.10.5p4
+  summary: Function-like macro argument count and closing parenthesis
+  diagnostic: too few macro arguments
+  valid: tests/run/macro.c
+  invalid: tests/constraints/arity.c
+- paragraph: 6.10.5p5
+  summary: Variadic identifiers require variadic replacements
+  diagnostic: expected variadic macro
+  valid: tests/run/macro.c
+  invalid: tests/constraints/variadic.c
+- paragraph: 6.10.5p6
+  summary: Distinct macro parameter names
+  diagnostic: duplicate macro parameter
+  valid: tests/run/macro.c
+  invalid: tests/constraints/parameter.c
+- paragraph: 6.10.5.1p3
+  summary: Valid non-nested __VA_OPT__ replacement
+  diagnostic: nested __VA_OPT__
+  valid: tests/run/macro.c
+  invalid: tests/constraints/va_opt.c
+- paragraph: 6.10.5.2p1
+  summary: Stringizing requires a macro parameter
+  diagnostic: expected parameter after '#'
+  valid: tests/run/directives.c
+  invalid: tests/constraints/stringize.c
+- paragraph: 6.10.5.3p1
+  summary: Token paste requires two operands
+  diagnostic: paste operator at end
+  valid: tests/run/macro.c
+  invalid: tests/constraints/paste.c
+- paragraph: 6.10.6p1
+  summary: Ordinary string for presumed filename

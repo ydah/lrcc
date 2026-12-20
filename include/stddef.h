@@ -10,7 +10,7 @@
 #define __need_NULL
 typedef struct { long long __i; long double __f; } max_align_t;
 #define offsetof(type, member) __builtin_offsetof(type, member)
-#if __STDC_VERSION__ >= 202311L
+#if __STDC_VERSION__ > 201710L
 typedef typeof(nullptr) nullptr_t;
 #define unreachable() __builtin_unreachable()
 #endif

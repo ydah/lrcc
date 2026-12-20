@@ -4,26 +4,26 @@ require "tmpdir"
 compiler = File.expand_path(ARGV.fetch(0))
 Dir.mktmpdir do |dir|
   Dir.chdir(dir) do
-    compile = lambda do |std, source, reject: false, level: "-O0"|
+    compile = lambda do |std, source, reject: false|
       File.write("input.c", source + "\n")
       args = reject ? %w[-S -o /dev/null] : %w[-o program]
-      _, err, status = Open3.capture3(compiler, "-std=#{std}", level, *args, "input.c")
-      if reject
-        abort "#{std} accepted or crashed on #{source}: #{err}" unless status.exitstatus == 1
-      else
-        abort "#{std} rejected #{source}: #{err}" unless status.success?
-        _, err, status = Open3.capture3("./program")
-        abort "#{std} expected 42, got #{status}: #{err}" unless status.exitstatus == 42
+      (reject ? %w[-O0] : %w[-O0 -O1]).each do |level|
+        _, err, status = Open3.capture3(compiler, "-std=#{std}", level, *args, "input.c")
+        if reject
+          abort "#{std} accepted or crashed on #{source}: #{err}" unless status.exitstatus == 1
+        else
+          abort "#{std} rejected #{source}: #{err}" unless status.success?
+          _, err, status = Open3.capture3("./program")
+          abort "#{std} #{level} expected 42, got #{status}: #{err}" unless status.exitstatus == 42
+        end
       end
     end
 
     {"c11" => 201112, "c17" => 201710}.each do |std, version|
-      %w[-O0 -O1].each do |level|
-        compile.call(std, <<~C, level: level)
-          int f(a, b) float a; unsigned char b; { return a == 21 && b == 21 ? a + b : 0; }
-          int main(void) { return f(21.0f, 277); }
-        C
-      end
+      compile.call(std, <<~C)
+        int f(a, b) float a; unsigned char b; { return a == 21 && b == 21 ? a + b : 0; }
+        int main(void) { return f(21.0f, 277); }
+      C
       compile.call(std, <<~C)
         ??=if __STDC_VERSION__ != #{version}L || true || defined(__STDC_EMBED_FOUND__)
         #error wrong preprocessor mode

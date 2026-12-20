@@ -11,7 +11,7 @@ typedef __builtin_va_list __gnuc_va_list;
 #define __STDC_VERSION_STDARG_H__ 202311L
 #endif
 typedef __gnuc_va_list va_list;
-#if __STDC_VERSION__ < 202311L
+#if __STDC_VERSION__ <= 201710L
 #define va_start(ap, last) __builtin_va_start(ap)
 #else
 #define va_start(ap, ...) __builtin_va_start(ap)

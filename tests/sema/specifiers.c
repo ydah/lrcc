@@ -4,7 +4,7 @@ unsigned double c; // expected-error {{invalid type specifiers}}
 long long long d; // expected-error {{invalid type specifiers}}
 short long e; // expected-error {{invalid type specifiers}}
 _Decimal64 f; // expected-error {{_Decimal64}}
-double _Complex g; // expected-error {{unsupported construct: _Complex}}
+int _Complex g; // expected-error {{invalid type specifiers}}
 restrict int h; // expected-error {{invalid restrict qualification}}
 int (*restrict callback)(int); // expected-error {{invalid restrict qualification}}
 extern static int x; // expected-error {{invalid storage class}}

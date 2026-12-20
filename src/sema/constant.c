@@ -229,7 +229,7 @@ static bool truth(Node *n, int64_t *v) {
 }
 
 bool eval_integer(Node *n, int64_t *v) {
-    if (!sem(n) || type(n)->kind == FLOAT_T) return false;
+    if (!sem(n) || floating(type(n))) return false;
     Node *a = n->child;
     if (type(n)->bits > 64) return narrow_constant(n, NULL, v);
     if (is(n, "cast") && type(a->next)->bits > 64) return narrow_constant(a->next, type(n), v);

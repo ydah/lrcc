@@ -15,6 +15,9 @@ static Type float_type = {.kind = FLOAT_T, .size = 4, .align = 4};
 Type bool_type = {.kind = BOOL_T, .size = 1, .align = 1, .unsig = true};
 static Type void_type = {.kind = VOID_T};
 static Type long_double_type = {.kind = FLOAT_T, .size = 16, .align = 16};
+static Type complex_float = {.kind = COMPLEX_T, .size = 8, .align = 4, .base = &float_type};
+static Type complex_double = {.kind = COMPLEX_T, .size = 16, .align = 8, .base = &double_type};
+static Type complex_extended = {.kind = COMPLEX_T, .size = 32, .align = 16, .base = &long_double_type};
 static Type va_record = {.kind = RECORD_T, .size = 24, .align = 8};
 static Type va_list_type = {.kind = ARRAY_T, .size = 24, .align = 8, .base = &va_record};
 static Type uchar_type = {.kind = INT_T, .size = 1, .align = 1, .unsig = true};
@@ -109,7 +112,7 @@ static bool inferred(Node *spec) {
 }
 
 static void check_specifiers(Function *f, Node *spec) {
-    int signs = 0, lengths = 0, ints = 0, chars = 0, floats = 0, doubles = 0;
+    int signs = 0, lengths = 0, ints = 0, chars = 0, floats = 0, doubles = 0, complexes = 0;
     int ordinary = 0, tls = 0, automatic = 0, constant = 0;
     for (Node *s = spec->child; s; s = s->next) {
         if (is(s, "unsigned") || is(s, "signed")) signs++;
@@ -118,7 +121,7 @@ static void check_specifiers(Function *f, Node *spec) {
         if (is(s, "int")) ints++;
         if (is(s, "float")) floats++;
         if (is(s, "double")) doubles++;
-        if (is(s, "_Complex")) unsupported(f->p, s);
+        if (is(s, "_Complex")) complexes++;
         if (is(s, "typedef") || is(s, "static") || is(s, "extern") || is(s, "register")) ordinary++;
         if (is(s, "thread_local") || is(s, "_Thread_local")) tls++;
         if (is(s, "auto")) automatic++;
@@ -126,6 +129,7 @@ static void check_specifiers(Function *f, Node *spec) {
     }
     bool short_type = has(spec, "short");
     if (signs > 1 || ints > 1 || lengths > (short_type ? 1 : 2) ||
+        complexes > 1 || (complexes && !floats && !doubles) ||
         chars + floats + doubles > 1 || (chars && (ints || lengths)) ||
         ((floats || doubles) && (signs || ints || short_type || lengths > doubles)))
         error_at(f->p, spec->tok, "invalid type specifiers");
@@ -138,6 +142,10 @@ static void check_specifiers(Function *f, Node *spec) {
     if (!automatic && inferred(spec)) error_at(f->p, spec->tok, "type inference requires auto");
     if (automatic && (!f->depth || ordinary || tls || constant) && !inferred(spec))
         error_at(f->p, spec->tok, "auto requires type inference");
+}
+
+static Type *complex_type(Type *t) {
+    return extended(t) ? &complex_extended : t->size == 8 ? &complex_double : &complex_float;
 }
 
 static Type *specifier_type(Function *f, Node *specs) {
@@ -166,8 +174,10 @@ static Type *specifier_type(Function *f, Node *specs) {
             return derived(f, NULL, DECIMAL_T, is(s, "_Decimal32") ? 4 : is(s, "_Decimal64") ? 8 : 16);
         }
         if (is(s, "void")) return &void_type;
-        if (is(s, "float")) return &float_type;
-        if (is(s, "double")) return has(specs, "long") ? &long_double_type : &double_type;
+        if (is(s, "float") || is(s, "double")) {
+            Type *t = is(s, "float") ? &float_type : has(specs, "long") ? &long_double_type : &double_type;
+            return has(specs, "_Complex") ? complex_type(t) : t;
+        }
         if (is(s, "bool") || is(s, "_Bool")) return &bool_type;
         if (is(s, "char")) size = 1;
         else if (is(s, "short")) size = 2;
@@ -514,11 +524,13 @@ static bool one_of(const char *op, const char *list);
 static Type *common(Parser *p, Node *n, Type *x, Type *y) {
     if (x->kind == DECIMAL_T || y->kind == DECIMAL_T) {
         Type *other = x->kind == DECIMAL_T ? y : x;
-        if (other->kind == FLOAT_T && one_of(n->kind, "* / + - < > <= >= == != ?: *= /= += -="))
+        if (floating(other) && one_of(n->kind, "* / + - < > <= >= == != ?: *= /= += -="))
             error_at(p, n->tok, "mixed decimal and binary floating operands for %s", n->kind);
         return x->kind == DECIMAL_T ? x : y;
     }
     if (x->kind == PTR_T || y->kind == PTR_T) return x->kind == PTR_T ? x : y;
+    if (x->kind == COMPLEX_T || y->kind == COMPLEX_T)
+        return complex_type(common(p, n, real_type(x), real_type(y)));
     if (extended(x) || extended(y)) return &long_double_type;
     if (x->kind == FLOAT_T || y->kind == FLOAT_T)
         return x == &double_type || y == &double_type ? &double_type : &float_type;
@@ -914,7 +926,18 @@ static int64_t member_offset(Function *f, Node *n) {
 static bool record_abi(Type *t) {
     if (t->kind == ARRAY_T) return record_abi(t->base);
     if (t->kind != RECORD_T) return t->kind != OPAQUE_T;
-    if (!t->size || t->align > 8) return false;
+    if (!t->size) return false;
+    if (t->align > 8 && t->size == 16) {
+        Type *member = t;
+        while (member->kind == RECORD_T || member->kind == ARRAY_T) {
+            if (member->kind == ARRAY_T) member = member->base;
+            else {
+                if (!member->members || member->members->next) return false;
+                member = member->members->type;
+            }
+        }
+        return extended(member);
+    }
     for (Member *m = t->members; m; m = m->next)
         if (!record_abi(m->type)) return false;
     return true;
@@ -925,6 +948,34 @@ static void check_record(Parser *p, Node *n, Type *to, Type *from) {
     from = unqualified(from);
     if ((to->kind == RECORD_T || from->kind == RECORD_T) && !compatible(to, from))
         error_at(p, n->tok, "incompatible record types");
+}
+
+static bool complex_builtin(Function *f, Node *n) {
+    Node *callee = n->child;
+    if (!is(callee, "id")) return false;
+    const char *name = callee->tok->text;
+    bool pair = !strcmp(name, "__builtin_complex");
+    if (!pair && !one_of(name, "__builtin_crealf __builtin_creal __builtin_creall "
+                               "__builtin_cimagf __builtin_cimag __builtin_cimagl")) return false;
+    Node *arg = n->child = callee->next->child;
+    if (!arg || (pair ? !arg->next || arg->next->next : arg->next != NULL)) {
+        error_at(f->p, n->tok, "wrong number of arguments to %s", name);
+        return true;
+    }
+    Type *t = value(f, arg);
+    if (pair) {
+        Type *u = value(f, arg->next);
+        if (t->kind != FLOAT_T || t != u) error_at(f->p, n->tok, "expected matching real operands");
+        n->kind = "complex";
+        sem(n)->type = complex_type(t);
+    } else {
+        if (t->kind != INT_T && t->kind != BOOL_T && !floating(t))
+            error_at(f->p, n->tok, "expected arithmetic operand");
+        n->kind = strstr(name, "imag") ? "imag" : "real";
+        char suffix = name[strlen("__builtin_creal")];
+        sem(n)->type = suffix == 'f' ? &float_type : suffix == 'l' ? &long_double_type : &double_type;
+    }
+    return true;
 }
 
 static bool atomic_builtin(Function *f, Node *n) {
@@ -1058,9 +1109,9 @@ static Type *expr(Function *f, Node *n) {
         check_va_list(f, a);
         s->type = expr(f, b);
         if (!((s->type->kind == INT_T && s->type->size >= 4) ||
-              s->type == &double_type || extended(s->type) || s->type->kind == PTR_T))
+              (floating(s->type) && s->type->size >= 8) || s->type->kind == PTR_T))
             error_at(p, n->tok, "unsupported va_arg type");
-    } else if (is(n, "call") && atomic_builtin(f, n)) {
+    } else if (is(n, "call") && (complex_builtin(f, n) || atomic_builtin(f, n))) {
         return s->type;
     } else if (is(n, "call") && va_builtin(f, n)) {
         s->type = &void_type;
@@ -1092,8 +1143,8 @@ static Type *expr(Function *f, Node *n) {
         if (s->type->kind == RECORD_T ||
             (src->kind == RECORD_T && s->type->kind != VOID_T))
             error_at(p, n->tok, "invalid cast involving a record");
-        if ((s->type->kind == PTR_T && src->kind == FLOAT_T) ||
-            (s->type->kind == FLOAT_T && src->kind == PTR_T))
+        if ((s->type->kind == PTR_T && floating(src)) ||
+            (floating(s->type) && src->kind == PTR_T))
             error_at(p, n->tok, "invalid cast between pointer and floating type");
     } else if (is(n, "sizeof") || is(n, "alignof")) {
         Type *t = expr(f, a);
@@ -1134,7 +1185,7 @@ static Type *expr(Function *f, Node *n) {
     } else if (one_of(n->kind, "pos neg ~ !")) {
         Type *t = value(f, a);
         if (t->kind == RECORD_T) error_at(p, n->tok, "invalid record operand");
-        if (t->kind == FLOAT_T && is(n, "~")) error_at(p, n->tok, "invalid operand for ~");
+        if (floating(t) && is(n, "~")) error_at(p, n->tok, "invalid operand for ~");
         if (!is(n, "!")) s->type = promote(t, a);
     } else if (is(n, "?:")) {
         scalar_condition(f, a);
@@ -1163,7 +1214,9 @@ static Type *expr(Function *f, Node *n) {
             } else if (!one_of(n->kind, "= , == != < <= > >= && ||"))
                 error_at(p, n->tok, "invalid operands for pointer operation");
         }
-        if ((x->kind == FLOAT_T || y->kind == FLOAT_T) &&
+        if ((x->kind == COMPLEX_T || y->kind == COMPLEX_T) && one_of(n->kind, "< <= > >="))
+            error_at(p, n->tok, "invalid operands for complex comparison");
+        if ((floating(x) || floating(y)) &&
             one_of(n->kind, "% %= & &= | |= ^ ^= << <<= >> >>="))
             error_at(p, n->tok, "invalid operands for floating-point operation");
         s->op_type = one_of(n->kind, "<< >> <<= >>=") ? promote(x, a) :
@@ -1291,60 +1344,6 @@ static void reserve(Function *f, Object *o, Node *d) {
         if (o->alignment == 16 || o->type->align == 16) f->slots += f->slots % 2;
     }
     o->slot = f->slots;
-}
-
-static int64_t float_initializer(Function *f, Init *init, bool exact, unsigned char *dest) {
-    Node *n = init->expr;
-    bool neg = type(n)->kind == FLOAT_T && is(n, "neg");
-    if (neg || (type(n)->kind == FLOAT_T && is(n, "pos"))) n = n->child;
-    int64_t bits = 0;
-    long double value;
-    if (type(n)->bits > 64) {
-        if (extended(init->type)) {
-            uint64_t words[BITINT_WORDS], result[2];
-            if (!eval_wide(n, type(n), words)) {
-                error_at(f->p, n->tok, "invalid floating constant expression");
-                return 0;
-            }
-            __lrcc_wide(result, width(type(n)), words, width(type(n)), NULL, W_TO_EXTENDED);
-            memcpy(dest, result, 16);
-        } else if (!narrow_constant(n, init->type, &bits))
-            error_at(f->p, n->tok, "unsupported floating constant expression");
-        return bits;
-    }
-    if (type(n)->kind == FLOAT_T && (is(n, "number") || (is(n, "id") &&
-        sem(n)->obj && sem(n)->obj->constant))) {
-        if (type(n)->size == 4) {
-            float single;
-            memcpy(&single, &sem(n)->value, sizeof single);
-            value = single;
-        } else if (extended(type(n))) {
-            memcpy(&value, is(n, "id") ? (void *)sem(n)->obj->bytes : (void *)sem(n)->limbs, 10);
-        } else {
-            double d;
-            memcpy(&d, &sem(n)->value, sizeof d);
-            value = d;
-        }
-    } else if (eval_integer(n, &bits)) {
-        value = type(n)->unsig ? (long double)(uint64_t)bits : (long double)bits;
-    } else {
-        error_at(f->p, n->tok, "unsupported floating constant expression");
-        return 0;
-    }
-    if (neg) value = -value;
-    if (extended(init->type)) {
-        memcpy(dest, &value, 10);
-    } else if (init->type->size == 4) {
-        float single = (float)value;
-        if (exact && single != value) error_at(f->p, n->tok, "initializer not exactly representable");
-        bits = 0;
-        memcpy(&bits, &single, sizeof single);
-    } else {
-        double d = (double)value;
-        if (exact && d != value) error_at(f->p, n->tok, "initializer not exactly representable");
-        memcpy(&bits, &d, sizeof d);
-    }
-    return bits;
 }
 
 static const char *static_address(Node *n, bool address_of, uint64_t *addend) {
@@ -1480,9 +1479,10 @@ static void declaration(Function *f, Node *n) {
                         continue;
                     }
                     int64_t v = i->value;
-                    if (i->expr && i->type->kind == FLOAT_T) {
-                        v = float_initializer(f, i, has(specs, "constexpr"), aggregate ? o->bytes + i->offset : NULL);
-                        if (extended(i->type)) continue;
+                    if (i->expr && floating(i->type)) {
+                        float_initializer(f->p, i, has(specs, "constexpr"),
+                                          aggregate ? o->bytes + i->offset : (unsigned char *)&o->value);
+                        continue;
                     } else {
                         if (i->expr && !(type(i->expr)->bits > 64 ? narrow_constant(i->expr, i->type, &v)
                                                                  : eval_integer(i->expr, &v)))

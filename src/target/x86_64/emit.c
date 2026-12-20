@@ -62,10 +62,23 @@ static int frame_size(Function *f) {
     return ((f->slots * 8 + 15) & ~15) + (f->variadic ? SAVE_BYTES : 0);
 }
 
-static void va_fetch(FILE *out, Type *type) {
-    if (extended(type)) {
-        fputs("\tmovq 8(%rax), %rcx\n\taddq $15, %rcx\n\tandq $-16, %rcx\n"
-              "\tleaq 16(%rcx), %rdx\n\tmovq %rdx, 8(%rax)\n\tmovq %rcx, %rax\n", out);
+static void va_fetch(FILE *out, Inst *i) {
+    Type *type = i->type;
+    if (extended(real_type(type))) {
+        fputs("\tmovq 8(%rax), %rcx\n\taddq $15, %rcx\n\tandq $-16, %rcx\n", out);
+        fprintf(out, "\tleaq %d(%%rcx), %%rdx\n\tmovq %%rdx, 8(%%rax)\n\tmovq %%rcx, %%rax\n", type->size);
+        return;
+    }
+    if (type->kind == COMPLEX_T) {
+        // Each saved XMM register is 16 bytes, but complex doubles are packed.
+        int bytes = 2 * type->size;
+        fprintf(out, "\tmovl 4(%%rax), %%ecx\n\tcmpl $%d, %%ecx\n\tja 1f\n", SAVE_BYTES - bytes);
+        fprintf(out, "\taddl $%d, 4(%%rax)\n\taddq 16(%%rax), %%rcx\n", bytes);
+        fprintf(out, "\tleaq -%d(%%rbp), %%rax\n", 8 * i->result_slot);
+        fputs("\tmovq (%rcx), %rdx\n\tmovq %rdx, (%rax)\n", out);
+        if (bytes == 32) fputs("\tmovq 16(%rcx), %rdx\n\tmovq %rdx, 8(%rax)\n", out);
+        fprintf(out, "\tjmp 2f\n1:\n\tmovq 8(%%rax), %%rcx\n\taddq $%d, 8(%%rax)\n", type->size);
+        fputs("\tmovq %rcx, %rax\n2:\n", out);
         return;
     }
     if (type->bits > 64) {
@@ -135,7 +148,7 @@ static void emit_atomic(FILE *out, Inst *i) {
     int size = t->size;
     const char *ax = size == 1 ? "%al" : size == 2 ? "%ax" : size == 4 ? "%eax" : "%rax";
     const char *cx = size == 1 ? "%cl" : size == 2 ? "%cx" : size == 4 ? "%ecx" : "%rcx";
-    if (t->kind == RECORD_T && i->b) fprintf(out, "\tmov (%%rcx), %s\n", cx);
+    if (indirect(t) && i->b) fprintf(out, "\tmov (%%rcx), %s\n", cx);
     if (i->args) {
         fputs("\tmovq %rax, %rdi\n", out);
         fprintf(out, "\tmovq -%d(%%rbp), %%rdx\n\tmov (%%rdx), %s\n", i->args[0] * 8, ax);
@@ -234,7 +247,7 @@ static void instruction(Function *f, Inst *i, Arguments *params) {
         fprintf(out, "\tleaq %d(%%rbp), %%rcx\n\tmovq %%rcx, 8(%%rax)\n", 16 + params->stack * 8);
         fprintf(out, "\tleaq -%d(%%rbp), %%rcx\n\tmovq %%rcx, 16(%%rax)\n", frame_size(f));
     } else if (!strcmp(op, "va_arg")) {
-        va_fetch(out, i->type);
+        va_fetch(out, i);
     } else if (!strcmp(op, "va_copy")) {
         for (int off = 0; off < 24; off += 8)
             fprintf(out, "\tmovq %d(%%rcx), %%rdx\n\tmovq %%rdx, %d(%%rax)\n", off, off);

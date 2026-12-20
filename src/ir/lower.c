@@ -74,8 +74,31 @@ static int wide_literal(Function *f, Type *t, uint64_t *words) {
     return local(f, slot);
 }
 
+static int component(Function *f, Type *real, int addr, bool imag) {
+    if (imag) addr = emit(f, "+", &long_type, addr, constant(f, &long_type, real->size))->dest;
+    return indirect(real) ? addr : load(f, real, addr, NULL);
+}
+
+static int make_complex(Function *f, Type *t, int re, int im) {
+    int addr = local(f, temporary(f, t));
+    int offset = constant(f, &long_type, t->base->size);
+    store(f, t->base, addr, re, NULL);
+    store(f, t->base, emit(f, "+", &long_type, addr, offset)->dest, im, NULL);
+    return addr;
+}
+
 static int convert(Function *f, int v, Type *from, Type *to) {
     if (to == from || to->kind == VOID_T || to->kind == RECORD_T) return v;
+    if (to->kind == COMPLEX_T || from->kind == COMPLEX_T) {
+        Type *real = real_type(from), *dest = real_type(to);
+        int re = from->kind == COMPLEX_T ? component(f, real, v, false) : v;
+        re = convert(f, re, real, dest);
+        if (to->kind != COMPLEX_T && to->kind != BOOL_T) return re;
+        int im = from->kind == COMPLEX_T ? convert(f, component(f, real, v, true), real, dest) :
+                                         convert(f, constant(f, &int_type, 0), &int_type, dest);
+        if (to->kind == BOOL_T) return emit(f, "|", &int_type, re, im)->dest;
+        return make_complex(f, to, re, im);
+    }
     if (to->bits > 64) {
         if (from->bits == to->bits) return v;
         int op = from->kind != FLOAT_T ? W_CAST : extended(from) ? W_FROM_EXTENDED :
@@ -95,6 +118,27 @@ static int convert(Function *f, int v, Type *from, Type *to) {
 }
 
 static int arithmetic(Function *f, const char *op, Type *t, int x, int y) {
+    if (t->kind == COMPLEX_T) {
+        Type *r = t->base;
+        int a = component(f, r, x, false), b = component(f, r, x, true);
+        int c = y ? component(f, r, y, false) : 0, d = y ? component(f, r, y, true) : 0;
+        if (*op == '*' || *op == '/') {
+            Inst *i = emit(f, "call", t, 0, 0);
+            i->result_slot = temporary(f, t);
+            i->name = *op == '*' ? (extended(r) ? "__mulxc3" : r->size == 4 ? "__mulsc3" : "__muldc3")
+                                 : (extended(r) ? "__divxc3" : r->size == 4 ? "__divsc3" : "__divdc3");
+            i->imm = 4;
+            i->arg_types = alloc_mem(&f->p->function, 4 * sizeof(Type *));
+            i->args = alloc_mem(&f->p->function, 4 * sizeof(int));
+            for (int k = 0; k < 4; k++) i->arg_types[k] = r;
+            i->args[0] = a; i->args[1] = b; i->args[2] = c; i->args[3] = d;
+            return i->dest;
+        }
+        int re = arithmetic(f, op, r, a, c);
+        int im = arithmetic(f, op, r, b, d);
+        if (*op == '=' || *op == '!') return emit(f, *op == '=' ? "&" : "|", &int_type, re, im)->dest;
+        return make_complex(f, t, re, im);
+    }
     if (t->bits > 64) return wide(f, wide_op(op), t, t, x, y);
     Inst *i = emit(f, op, t, x, y);
     if (extended(t) && !strpbrk(op, "=<>!")) i->result_slot = temporary(f, t);
@@ -106,7 +150,7 @@ static int converted(Function *f, Node *n, Type *to) {
 }
 
 static int condition(Function *f, Node *n) {
-    return type(n)->kind == FLOAT_T || type(n)->bits > 64 ? converted(f, n, &bool_type) : expr(f, n);
+    return floating(type(n)) || type(n)->bits > 64 ? converted(f, n, &bool_type) : expr(f, n);
 }
 
 static int byte_size(Function *f, Type *t) {
@@ -162,7 +206,7 @@ static int atomic_op(Function *f, const char *op, Type *t, int addr, int value, 
 
 static int atomic_update(Function *f, const char *op, Type *t, Type *calc,
                          int addr, int rhs, bool post) {
-    if (calc->kind != FLOAT_T && calc->bits <= 64 && t->kind != BOOL_T && !t->bits &&
+    if (!floating(calc) && calc->bits <= 64 && t->kind != BOOL_T && !t->bits &&
         (!strcmp(op, "+") || !strcmp(op, "-"))) {
         int delta = *op == '+' ? rhs : emit(f, "neg", t, rhs, 0)->dest;
         int prev = atomic_op(f, "atomic_add", t, addr, delta, 0);
@@ -302,6 +346,17 @@ static int expr(Function *f, Node *n) {
         evaluate_bounds(f, t);
         return converted(f, b, t);
     }
+    if (is(n, "complex")) {
+        int re = expr(f, a);
+        return make_complex(f, t, re, expr(f, b));
+    }
+    if (is(n, "real") || is(n, "imag")) {
+        int x = expr(f, a);
+        if (type(a)->kind == COMPLEX_T)
+            return convert(f, component(f, type(a)->base, x, is(n, "imag")), type(a)->base, t);
+        if (is(n, "imag")) return convert(f, constant(f, &int_type, 0), &int_type, t);
+        return convert(f, x, type(a), t);
+    }
     if (is(n, "!")) return emit(f, "!", t, condition(f, a), 0)->dest;
     if (!strncmp(n->kind, "atomic_", 7)) return atomic_builtin(f, n);
     if (is(n, "call")) {
@@ -333,13 +388,15 @@ static int expr(Function *f, Node *n) {
     if (is(n, "va_arg") || is(n, "va_copy") || is(n, "va_start") || is(n, "va_end")) {
         int ap = expr(f, a);
         if (is(n, "va_end")) return ap;
-        return emit(f, n->kind, t, ap, is(n, "va_copy") ? expr(f, b) : 0)->dest;
+        Inst *i = emit(f, n->kind, t, ap, is(n, "va_copy") ? expr(f, b) : 0);
+        if (t->kind == COMPLEX_T) i->result_slot = temporary(f, t);
+        return i->dest;
     }
     if (is(n, "?:") || is(n, "&&") || is(n, "||")) return conditional(f, n);
     if (!b && (!strncmp(n->kind, "post", 4) || !strncmp(n->kind, "pre", 3))) {
         int addr = address(f, a);
         int step = t->kind == PTR_T ? byte_size(f, t->base) : constant(f, &int_type, 1);
-        if (t->kind == FLOAT_T || t->bits > 64) step = convert(f, step, &int_type, t);
+        if (floating(t) || t->bits > 64) step = convert(f, step, &int_type, t);
         const char *op = strchr(n->kind, '+') ? "+" : "-";
         if (type(a)->nonatomic)
             return atomic_update(f, op, t, t, addr, step, !strncmp(n->kind, "post", 4));
@@ -388,7 +445,23 @@ static int expr(Function *f, Node *n) {
     Type *calc = sem(n)->op_type;
     bool shift = !strcmp(op, "<<") || !strcmp(op, ">>");
     if (shift && ty->bits > 64) y = convert(f, y, ty, &long_type);
-    if (calc->kind == FLOAT_T || calc->bits) {
+    if (calc->kind == COMPLEX_T && (tx->kind == COMPLEX_T) != (ty->kind == COMPLEX_T) &&
+        (strchr("+-*", *op) || (*op == '/' && tx->kind == COMPLEX_T))) {
+        // Do not invent an imaginary zero: 0 * infinity would contaminate the other component.
+        Type *r = calc->base;
+        bool left = tx->kind == COMPLEX_T;
+        int pair = left ? x : y, scalar = left ? y : x;
+        Type *base = left ? tx->base : ty->base;
+        scalar = convert(f, scalar, left ? ty : tx, r);
+        int re = convert(f, component(f, base, pair, false), base, r);
+        int im = convert(f, component(f, base, pair, true), base, r);
+        re = arithmetic(f, op, r, left ? re : scalar, left ? scalar : re);
+        if (*op == '*' || *op == '/') im = arithmetic(f, op, r, im, scalar);
+        else if (*op == '-' && !left) im = arithmetic(f, "neg", r, im, 0);
+        int result = make_complex(f, calc, re, im);
+        return assign ? store(f, t, addr, convert(f, result, calc, t), sem(a)->field) : result;
+    }
+    if (floating(calc) || calc->bits) {
         x = convert(f, x, tx, calc);
         if (!shift) y = convert(f, y, ty, calc);
     }
@@ -520,7 +593,7 @@ static void dump(Function *f) {
 }
 
 void lower(Function *f, Node *params, Node *body) {
-    if (indirect(f->result) && f->result->size > 16) f->sret = ++f->slots;
+    if (indirect(f->result) && f->result->kind != COMPLEX_T && f->result->size > 16) f->sret = ++f->slots;
     int index = 0;
     for (Node *param = params->child; param && f->params[index]; param = param->next, index++) {
         Node *spec = param->child;

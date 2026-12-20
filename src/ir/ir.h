@@ -19,7 +19,7 @@ typedef struct Member {
 } Member;
 
 struct Type {
-    enum { VOID_T, BOOL_T, INT_T, FLOAT_T, PTR_T, ARRAY_T, FUNC_T, RECORD_T, OPAQUE_T, DECIMAL_T } kind;
+    enum { VOID_T, BOOL_T, INT_T, FLOAT_T, COMPLEX_T, PTR_T, ARRAY_T, FUNC_T, RECORD_T, OPAQUE_T, DECIMAL_T } kind;
     int size, align, bits;
     bool unsig, is_union, variadic, opaque_params, unspecified;
     int arity;
@@ -30,9 +30,11 @@ struct Type {
     int extent;
 };
 
+static inline bool floating(Type *t) { return t->kind == FLOAT_T || t->kind == COMPLEX_T; }
+static inline Type *real_type(Type *t) { return t->kind == COMPLEX_T ? t->base : t; }
 static inline bool extended(Type *t) { return t->kind == FLOAT_T && t->size == 16; }
 static inline bool indirect(Type *t) {
-    return t->kind == RECORD_T || t->bits > 64 || extended(t);
+    return t->kind == RECORD_T || t->bits > 64 || extended(t) || t->kind == COMPLEX_T;
 }
 
 static inline int width(Type *t) {
@@ -155,6 +157,7 @@ Object *byte_object(Parser *, unsigned char *, int, bool);
 int literal_bytes(Parser *, Node *, unsigned char **, bool *);
 int64_t convert_integer(Type *, int64_t);
 bool fold_binary(const char *, Type *, int64_t, int64_t, int64_t *);
+void float_initializer(Parser *, Init *, bool, unsigned char *);
 bool eval_integer(Node *, int64_t *);
 bool eval_wide(Node *, Type *, uint64_t *);
 bool narrow_constant(Node *, Type *, int64_t *);

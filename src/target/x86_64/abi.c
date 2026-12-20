@@ -20,12 +20,17 @@ static void classify(Type *t, int offset, bool integer[2]) {
     } else if (t->kind == ARRAY_T) {
         for (int i = 0; i < t->size; i += t->base->size)
             classify(t->base, offset + i, integer);
-    } else if (t->kind != FLOAT_T) integer[offset / 8] = true;
+    } else if (!floating(t)) integer[offset / 8] = true;
+}
+
+// A single long double wrapped in a struct retains its x87 return class.
+static bool x87(Type *t) {
+    return extended(real_type(t)) || (t->kind == RECORD_T && t->align == 16 && t->size == 16);
 }
 
 static Placement place(Arguments *args, Type *t, const char **gp_regs) {
     Placement loc = {.words = indirect(t) ? (t->size + 7) / 8 : 1};
-    if (extended(t)) goto spill;
+    if (x87(t)) goto spill;
     if (loc.words <= 2) {
         bool integer[2] = {false, false};
         classify(t, 0, integer);
@@ -88,7 +93,8 @@ static Placement result(Type *type) {
 
 void return_record(Function *f) {
     FILE *out = f->p->out;
-    if (extended(f->result)) {
+    if (x87(f->result)) {
+        if (f->result->kind == COMPLEX_T) fputs("\tfldt 16(%rax)\n", out);
         fputs("\tfldt (%rax)\n", out);
     } else if (f->sret) {
         fprintf(out, "\tmovq %%rax, %%rsi\n\tmovq -%d(%%rbp), %%rdi\n", 8 * f->sret);
@@ -102,7 +108,7 @@ void return_record(Function *f) {
 void emit_call(Function *f, Inst *i) {
     FILE *out = f->p->out;
     int count = (int)i->imm;
-    bool hidden = indirect(i->type) && i->type->size > 16;
+    bool hidden = indirect(i->type) && i->type->kind != COMPLEX_T && i->type->size > 16;
     Arguments args = {.gp = hidden};
     Placement *loc = alloc_mem(&f->p->function, (count + 1) * sizeof(Placement));
     for (int k = 0; k < count; k++) loc[k] = place(&args, i->arg_types[k], arg_regs);
@@ -135,8 +141,9 @@ void emit_call(Function *f, Inst *i) {
     if (i->type->kind == BOOL_T) fputs("\tmovzbl %al, %eax\n", out);
     if (i->type->kind == FLOAT_T && !extended(i->type)) fputs("\tmovq %xmm0, %rax\n", out);
     if (indirect(i->type)) {
-        if (extended(i->type)) {
-            fprintf(out, "\tfstpt -%d(%%rbp)\n", 8 * i->result_slot);
+        if (x87(i->type)) {
+            for (int k = 0; k < i->type->size; k += 16)
+                fprintf(out, "\tfstpt -%d(%%rbp)\n", 8 * i->result_slot - k);
         } else if (!hidden) {
             Placement r = result(i->type);
             for (int k = 0; k < r.words; k++)

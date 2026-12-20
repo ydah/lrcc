@@ -1,0 +1,109 @@
+#include "src/ir/ir.h"
+
+typedef long double _Complex Number;
+
+static Number round_to(Type *t, Number n) {
+    if (t->kind == COMPLEX_T) {
+        if (t->size == 8) return (float _Complex)n;
+        if (t->size == 16) return (double _Complex)n;
+        return n;
+    }
+    if (t->size == 4) return (float)n;
+    if (t->size == 8) return (double)n;
+    return (long double)n;
+}
+
+static bool evaluate(Node *n, Number *out) {
+    Type *t = type(n);
+    if (!floating(t)) {
+        if (t->bits > 64) {
+            uint64_t words[BITINT_WORDS], result[2];
+            if (!eval_wide(n, t, words)) return false;
+            __lrcc_wide(result, width(t), words, width(t), NULL, W_TO_EXTENDED);
+            long double value;
+            memcpy(&value, result, 16);
+            *out = value;
+        } else {
+            int64_t v;
+            if (!eval_integer(n, &v)) return false;
+            *out = t->unsig ? (long double)(uint64_t)v : (long double)v;
+        }
+        return true;
+    }
+    if (is(n, "number") || (is(n, "id") && sem(n)->obj && sem(n)->obj->constant)) {
+        const void *src = &sem(n)->value;
+        if (indirect(t)) src = is(n, "id") ? (void *)sem(n)->obj->bytes : (void *)sem(n)->limbs;
+        if (!src) return false;
+        if (t->kind == COMPLEX_T) {
+            if (t->size == 8) {
+                float _Complex x;
+                memcpy(&x, src, 8);
+                *out = x;
+            } else if (t->size == 16) {
+                double _Complex x;
+                memcpy(&x, src, 16);
+                *out = x;
+            } else memcpy(out, src, 32);
+        } else if (t->size == 4) {
+            float x;
+            memcpy(&x, src, 4);
+            *out = x;
+        } else if (t->size == 8) {
+            double x;
+            memcpy(&x, src, 8);
+            *out = x;
+        } else {
+            long double x;
+            memcpy(&x, src, 16);
+            *out = x;
+        }
+        return true;
+    }
+    Node *a = n->child, *b = a ? a->next : NULL;
+    Number x, y;
+    if (is(n, "?:")) {
+        int64_t cond;
+        if (!eval_integer(a, &cond) || !evaluate(cond ? b : b->next, &x)) return false;
+    } else if (is(n, "cast")) {
+        if (!evaluate(b, &x)) return false;
+    } else {
+        if (!a || !sem(a) || !evaluate(a, &x)) return false;
+        if (is(n, "neg")) x = -x;
+        else if (is(n, "real")) x = __builtin_creall(x);
+        else if (is(n, "imag")) x = __builtin_cimagl(x);
+        else if (!is(n, "pos")) {
+            if (!b || !sem(b) || !evaluate(b, &y)) return false;
+            if (is(n, "complex")) x = __builtin_complex((long double)x, (long double)y);
+            else if (is(n, "+")) x += y;
+            else if (is(n, "-")) x -= y;
+            else if (is(n, "*")) x *= y;
+            else if (is(n, "/")) x /= y;
+            else return false;
+        }
+    }
+    *out = round_to(t, x);
+    return true;
+}
+
+static void store_real(unsigned char *dest, Type *t, long double x) {
+    if (t->size == 4) {
+        float f = x;
+        memcpy(dest, &f, 4);
+    } else if (t->size == 8) {
+        double d = x;
+        memcpy(dest, &d, 8);
+    } else memcpy(dest, &x, 10);
+}
+
+void float_initializer(Parser *p, Init *init, bool exact, unsigned char *dest) {
+    Node *n = init->expr;
+    Type *t = init->type;
+    Number x;
+    if (!evaluate(n, &x)) {
+        error_at(p, n->tok, "unsupported floating constant expression");
+        return;
+    }
+    if (exact && round_to(t, x) != x) error_at(p, n->tok, "initializer not exactly representable");
+    store_real(dest, real_type(t), __builtin_creall(x));
+    if (t->kind == COMPLEX_T) store_real(dest + t->base->size, t->base, __builtin_cimagl(x));
+}

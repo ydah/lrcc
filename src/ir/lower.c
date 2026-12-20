@@ -31,6 +31,11 @@ static int local(Function *f, int slot) {
     return i->dest;
 }
 
+static int temporary(Function *f, Type *t) {
+    f->slots += t->kind == RECORD_T ? (t->size + 7) / 8 : 1;
+    return f->slots;
+}
+
 static int store(Function *f, Type *t, int addr, int value) {
     return emit(f, "store", t, addr, value)->dest;
 }
@@ -38,7 +43,7 @@ static int store(Function *f, Type *t, int addr, int value) {
 static int expr(Function *, Node *);
 
 static int convert(Function *f, int v, Type *from, Type *to) {
-    if (to == from || to->kind == VOID_T) return v;
+    if (to == from || to->kind == VOID_T || to->kind == RECORD_T) return v;
     Inst *i = emit(f, "cast", to, v, 0);
     i->from = from;
     return i->dest;
@@ -79,11 +84,11 @@ static int address(Function *f, Node *n) {
         Object *obj = sem(n)->obj;
         if (obj->slot) return local(f, obj->slot);
         Inst *i = emit(f, obj->local ? "symbol" : "global", &long_type, 0, 0);
-        i->name = obj->name;
+        i->name = obj->symbol ? obj->symbol : obj->name;
         return i->dest;
     }
     if (is(n, ".") || is(n, "->")) {
-        int base = is(n, ".") ? address(f, n->child) : expr(f, n->child);
+        int base = expr(f, n->child);
         int offset = constant(f, &long_type, sem(n)->value);
         return emit(f, "+", &long_type, base, offset)->dest;
     }
@@ -98,7 +103,7 @@ static int conditional(Function *f, Node *n) {
     Node *a = n->child, *b = a->next;
     Type *t = type(n);
     int no = ++f->labels, end = ++f->labels;
-    int slot = local(f, ++f->slots);
+    int slot = local(f, temporary(f, t));
     bool logical = !is(n, "?:");
     branch(f, is(n, "||") ? "jnz" : "jz", condition(f, a), no);
     int yes = converted(f, b, logical ? &bool_type : t);
@@ -108,7 +113,7 @@ static int conditional(Function *f, Node *n) {
     int other = logical ? constant(f, &int_type, is(n, "||")) : converted(f, b->next, t);
     store(f, t, slot, other);
     branch(f, "label", 0, end);
-    return emit(f, "load", t, slot, 0)->dest;
+    return t->kind == RECORD_T ? slot : emit(f, "load", t, slot, 0)->dest;
 }
 
 static int expr(Function *f, Node *n) {
@@ -117,7 +122,7 @@ static int expr(Function *f, Node *n) {
     if (t->kind == FUNC_T && is(n, "id")) return address(f, n);
     if (sem(n)->lvalue) {
         int addr = address(f, n);
-        return t->kind == ARRAY_T ? addr : emit(f, "load", t, addr, 0)->dest;
+        return t->kind == ARRAY_T || t->kind == RECORD_T ? addr : emit(f, "load", t, addr, 0)->dest;
     }
     if (!a || is(n, "sizeof") || is(n, "alignof")) return constant(f, t, sem(n)->value);
     if (is(n, "addr")) return address(f, a);
@@ -135,11 +140,12 @@ static int expr(Function *f, Node *n) {
             if (k < fn->arity) at = fn->params[k];
             else if (at->kind == FLOAT_T) at = &double_type;
             else if (at->kind == ARRAY_T) at = &long_type;
-            else if (at->size < 4) at = &int_type;
+            else if (at->kind != RECORD_T && at->size < 4) at = &int_type;
             types[k] = at;
             args[k] = converted(f, arg, at);
         }
         Inst *i = emit(f, "call", t, 0, 0);
+        if (t->kind == RECORD_T) i->result_slot = temporary(f, t);
         i->name = sem(a)->obj->name;
         i->imm = count;
         i->args = args;
@@ -200,7 +206,7 @@ static void stmt(Function *f, Node *n) {
     } else if (is(n, "decl")) {
         for (Node *init = a->next; init; init = init->next) {
             Node *d = init->child;
-            if (d->next) initialize_local(f, d, d->next);
+            if (d->next && !sem(d)->obj->local) initialize_local(f, d, d->next);
         }
     } else if (is(n, "return")) {
         emit(f, "ret", NULL, a ? converted(f, a, f->result) : 0, 0);
@@ -281,6 +287,7 @@ static void dump(Function *f) {
 }
 
 void lower(Function *f, Node *params, Node *body) {
+    if (f->result->kind == RECORD_T && f->result->size > 16) f->sret = ++f->slots;
     int index = 0;
     for (Node *param = params->child; param; param = param->next, index++) {
         Node *spec = param->child;
@@ -289,6 +296,7 @@ void lower(Function *f, Node *params, Node *body) {
         Type *pt = o ? o->type : f->params[index];
         Inst *i = emit(f, "param", pt, 0, 0);
         if (o) i->dest = o->slot;
+        else if (pt->kind == RECORD_T) i->dest = temporary(f, pt);
         i->imm = index;
     }
     stmt(f, body);

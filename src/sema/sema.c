@@ -211,9 +211,8 @@ static Object *bind(Function *f, Node *d, Type *t, Node *specs, bool definition)
     o->local |= has(specs, "static");
     o->alias = has(specs, "typedef");
     o->readonly = has(specs, "constexpr") || (has(specs, "const") && t->kind != PTR_T);
-    if (f->depth && !o->alias && t->kind != FUNC_T) {
-        if (o->local || has(specs, "extern")) unsupported(f->p, d);
-    }
+    if (f->depth && !o->alias && t->kind != FUNC_T && has(specs, "extern"))
+        unsupported(f->p, d);
     annotate(f, d)->obj = o;
     return o;
 }
@@ -344,15 +343,16 @@ static Object *string_object(Parser *p, Node *n) {
     o->type = alloc_mem(&p->unit, sizeof(Type));
     *o->type = (Type){.kind = ARRAY_T, .size = size, .align = 1, .base = &char_type};
     o->local = o->defined = o->readonly = true;
-    o->next = unit->strings;
-    unit->strings = o;
+    o->next = unit->private_data;
+    unit->private_data = o;
     return o;
 }
 
 static Type *value(Function *f, Node *n) {
     Type *t = expr(f, n);
     if (t->kind == ARRAY_T) return pointer(f, t->base);
-    if (t->kind == RECORD_T || t->kind == FUNC_T || t->kind == OPAQUE_T)
+    if (t->kind == FUNC_T) return pointer(f, t);
+    if (t->kind == OPAQUE_T)
         error_at(f->p, n->tok, "unsupported non-scalar value");
     return t;
 }
@@ -458,6 +458,20 @@ static int64_t member_offset(Function *f, Node *n) {
     return offset;
 }
 
+static bool record_abi(Type *t) {
+    if (t->kind == ARRAY_T) return record_abi(t->base);
+    if (t->kind != RECORD_T) return t->kind != OPAQUE_T;
+    if (!t->size || t->align > 8) return false;
+    for (Member *m = t->members; m; m = m->next)
+        if (!record_abi(m->type)) return false;
+    return true;
+}
+
+static void check_record(Parser *p, Node *n, Type *to, Type *from) {
+    if ((to->kind == RECORD_T || from->kind == RECORD_T) && !compatible(to, from))
+        error_at(p, n->tok, "incompatible record types");
+}
+
 static Type *expr(Function *f, Node *n) {
     if (is(n, "generic")) return generic_selection(f, n);
     Parser *p = f->p;
@@ -516,7 +530,7 @@ static Type *expr(Function *f, Node *n) {
     } else if (is(n, "call")) {
         Type *t = expr(f, a);
         if (t->kind == FUNC_T && is(a, "id")) {
-            if (t->opaque_params || t->base->kind == OPAQUE_T || t->base->kind == RECORD_T)
+            if (t->opaque_params || !record_abi(t->base))
                 unsupported(p, n);
             s->type = t->base;
         }
@@ -524,7 +538,9 @@ static Type *expr(Function *f, Node *n) {
         else unsupported(p, n);
         int count = 0;
         for (Node *arg = b->child; arg; arg = arg->next) {
-            value(f, arg);
+            Type *arg_type = value(f, arg);
+            if (count < t->arity) check_record(p, arg, t->params[count], arg_type);
+            if (!record_abi(arg_type)) unsupported(p, arg);
             count++;
         }
         if (t->kind == FUNC_T && (count < t->arity || (!t->variadic && count > t->arity)))
@@ -534,14 +550,17 @@ static Type *expr(Function *f, Node *n) {
         s->type = declarator(f, b, base_type(f, a), &id);
     } else if (is(n, "cast")) {
         s->type = expr(f, a);
-        value(f, b);
+        Type *src = value(f, b);
+        if (s->type->kind == RECORD_T ||
+            (src->kind == RECORD_T && s->type->kind != VOID_T))
+            error_at(p, n->tok, "invalid cast involving a record");
     } else if (is(n, "sizeof") || is(n, "alignof")) {
         Type *t = expr(f, a);
         s->type = &ulong_type;
         s->value = is(n, "sizeof") ? t->size : t->align;
         if (!s->value) error_at(p, n->tok, "incomplete type");
     } else if (is(n, ".") || is(n, "->")) {
-        Type *t = expr(f, a);
+        Type *t = is(n, "->") ? value(f, a) : expr(f, a);
         if (is(n, "->") && t->kind == PTR_T) t = t->base;
         else if (is(n, "->")) error_at(p, n->tok, "expected a pointer");
         if (t->kind == OPAQUE_T) { unsupported(p, n); return s->type; }
@@ -554,7 +573,7 @@ static Type *expr(Function *f, Node *n) {
         }
     } else if (is(n, "addr")) {
         s->type = pointer(f, expr(f, a));
-        if (!sem(a)->lvalue) error_at(p, n->tok, "expected an lvalue");
+        if (!sem(a)->lvalue && type(a)->kind != FUNC_T) error_at(p, n->tok, "expected an lvalue");
     } else if (is(n, "deref") || is(n, "index")) {
         Type *t = value(f, a);
         if (b) value(f, b);
@@ -564,19 +583,26 @@ static Type *expr(Function *f, Node *n) {
         s->lvalue = true;
     } else if (one_of(n->kind, "pre++ pre-- post++ post--")) {
         s->type = value(f, a);
+        if (s->type->kind == RECORD_T) error_at(p, n->tok, "invalid record operand");
         modifiable(p, a);
     } else if (one_of(n->kind, "pos neg ~ !")) {
         Type *t = value(f, a);
+        if (t->kind == RECORD_T) error_at(p, n->tok, "invalid record operand");
         if (t->kind == FLOAT_T && is(n, "~")) error_at(p, n->tok, "invalid operand for ~");
         if (!is(n, "!")) s->type = promote(t);
     } else if (is(n, "?:")) {
         value(f, a);
         Type *x = value(f, b);
         Type *y = value(f, b->next);
-        s->type = common(x, y);
+        check_record(p, n, x, y);
+        s->type = x->kind == RECORD_T ? x : common(x, y);
     } else if (one_of(n->kind, "= += -= *= /= %= <<= >>= &= ^= |= , + - * / % & | ^ << >> == != < <= > >= && ||")) {
         Type *x = value(f, a);
         Type *y = value(f, b);
+        if (x->kind == RECORD_T || y->kind == RECORD_T) {
+            if (is(n, "=")) check_record(p, n, x, y);
+            else if (!is(n, ",")) error_at(p, n->tok, "invalid record operands");
+        }
         if (x->kind == PTR_T || y->kind == PTR_T) {
             if (one_of(n->kind, "+ - += -=")) {
                 if ((y->kind == PTR_T && !((is(n, "-") && x->kind == PTR_T) ||
@@ -656,8 +682,9 @@ static void initialize(Function *f, Type *t, Node *n, int off, Init ***tail) {
         }
         return;
     }
-    if (t->kind == ARRAY_T || t->kind == RECORD_T) { unsupported(f->p, n); return; }
+    if (t->kind == ARRAY_T || t->kind == OPAQUE_T) { unsupported(f->p, n); return; }
     Type *rhs = value(f, n);
+    check_record(f->p, n, t, rhs);
     if (rhs->kind == VOID_T) error_at(f->p, n->tok, "invalid void initializer");
     Init *init = alloc_mem(&f->p->function, sizeof(Init));
     init->type = t;
@@ -708,6 +735,40 @@ static int64_t float_initializer(Function *f, Init *init, bool exact) {
     return bits;
 }
 
+static const char *static_address(Node *n, bool address_of, uint64_t *addend) {
+    if (!sem(n)) return NULL;
+    Node *a = n->child, *b = a ? a->next : NULL;
+    if (is(n, "addr")) return static_address(a, true, addend);
+    if (is(n, "cast") && type(n)->kind == PTR_T) return static_address(b, false, addend);
+    if (is(n, "+") || is(n, "-")) {
+        if (is(n, "+") && type(b)->base) { a = b; b = n->child; }
+        int64_t index;
+        if (!type(a)->base || !eval_integer(b, &index)) return NULL;
+        uint64_t bytes = (uint64_t)index * type(a)->base->size;
+        *addend += is(n, "-") ? -bytes : bytes;
+        return static_address(a, false, addend);
+    }
+    // A pointer variable's address is constant, but its stored value is not.
+    if (!address_of && type(n)->kind != ARRAY_T && type(n)->kind != FUNC_T) return NULL;
+    if (is(n, "id") || is(n, "string")) {
+        Object *o = sem(n)->obj;
+        if (!o || o->enumerator) return NULL;
+        return o->depth ? o->symbol : o->name;
+    }
+    if (is(n, ".") || is(n, "->")) {
+        *addend += sem(n)->value;
+        return static_address(a, is(n, "."), addend);
+    }
+    if (is(n, "index")) {
+        int64_t index;
+        if (!eval_integer(b, &index)) return NULL;
+        *addend += (uint64_t)index * type(n)->size;
+        return static_address(a, false, addend);
+    }
+    if (is(n, "deref")) return static_address(a, false, addend);
+    return NULL;
+}
+
 static void declaration(Function *f, Node *n) {
     Node *specs = n->child;
     Type *t = base_type(f, specs);
@@ -716,6 +777,12 @@ static void declaration(Function *f, Node *n) {
         if (!is(init, "init") || !d) { unsupported(f->p, init); continue; }
         Object *o = bind(f, d, t, specs, d->next != NULL);
         if (!o || o->alias || o->type->kind == FUNC_T) continue;
+        Unit *unit = f->p->sema;
+        if (f->depth && o->local) {
+            char name[40];
+            int len = snprintf(name, sizeof name, "L.lrcc.static.%d", ++unit->literal_count);
+            o->symbol = intern(f->p, name, len);
+        }
         if (!f->depth && !has(specs, "extern")) o->tentative = true;
         if (o->type->kind == OPAQUE_T && (f->depth || o->tentative || d->next)) {
             unsupported(f->p, d);
@@ -729,10 +796,32 @@ static void declaration(Function *f, Node *n) {
                 Type *rhs = type(sem(d)->init->expr);
                 o->type = sem(d)->init->type = rhs->kind == ARRAY_T ? pointer(f, rhs->base) : rhs;
             }
-            if (!f->depth || has(specs, "constexpr")) {
+            if (!f->depth || o->local || has(specs, "constexpr")) {
                 bool aggregate = o->type->kind == RECORD_T || o->type->kind == ARRAY_T;
                 if (aggregate && o->type->size) o->bytes = alloc_mem(&f->p->unit, o->type->size);
+                Reloc **slot = &o->relocs;
+                int end = 0;
                 for (Init *i = sem(d)->init; i; i = i->next) {
+                    if (i->type->kind == RECORD_T) {
+                        unsupported(f->p, i->expr);
+                        continue;
+                    }
+                    // A later designator can replace a previous pointer initializer.
+                    if (i->offset < end) slot = &o->relocs;
+                    end = i->offset + i->type->size;
+                    while (*slot && (*slot)->offset + 8 <= i->offset) slot = &(*slot)->next;
+                    while (*slot && (*slot)->offset < end) *slot = (*slot)->next;
+                    if (i->expr && i->type->kind == PTR_T && !has(specs, "constexpr")) {
+                        uint64_t addend = 0;
+                        const char *name = static_address(i->expr, false, &addend);
+                        if (name) {
+                            Reloc *r = alloc_mem(&f->p->unit, sizeof *r);
+                            *r = (Reloc){i->offset, name, (int64_t)addend, *slot};
+                            *slot = r;
+                            slot = &r->next;
+                            continue;
+                        }
+                    }
                     int64_t v = i->value;
                     if (i->expr && i->type->kind == FLOAT_T)
                         v = float_initializer(f, i, has(specs, "constexpr"));
@@ -750,7 +839,14 @@ static void declaration(Function *f, Node *n) {
             }
         } else if (has(specs, "constexpr"))
             error_at(f->p, d->tok, "constexpr object requires an initializer");
-        if (f->depth) reserve(f, o, d);
+        if (o->symbol) {
+            if (!o->type->size) error_at(f->p, d->tok, "object has incomplete type");
+            Object *data = alloc_mem(&f->p->unit, sizeof *data);
+            *data = *o;
+            data->name = o->symbol;
+            data->next = unit->private_data;
+            unit->private_data = data;
+        } else if (f->depth) reserve(f, o, d);
         else if (o->type->kind == VOID_T || (d->next && !o->type->size))
             error_at(f->p, d->tok, "object has incomplete type");
     }
@@ -789,7 +885,7 @@ static void check(Function *f, Node *n, bool loop) {
             error_at(p, n->tok, "void function must not return a value");
         if (f->result != &void_type && !a)
             error_at(p, n->tok, "non-void function must return a value");
-        if (a) value(f, a);
+        if (a) check_record(p, a, f->result, value(f, a));
     } else if (is(n, "decl")) declaration(f, n);
     else if (is(n, "expr")) { if (a) value(f, a); }
     else if (is(n, "if") || is(n, "while")) {
@@ -860,7 +956,7 @@ void compile_external(Parser *p, Node *n) {
     f.local = fn->local;
     Node *func = decl;
     while (func && !is(func, "func")) func = func->child;
-    if (!func || f.result->kind == RECORD_T || f.result->kind == OPAQUE_T ||
+    if (!func || !record_abi(f.result) ||
         fn->type->opaque_params) {
         unsupported(p, decl);
         return;
@@ -873,7 +969,8 @@ void compile_external(Parser *p, Node *n) {
         Object *o = bind(&f, spec->next, base_type(&f, spec), spec, true);
         if (!o) continue;
         if (o->type->kind == ARRAY_T) o->type = pointer(&f, o->type->base);
-        if (o->type->kind == RECORD_T) unsupported(p, param);
+        if (o->type->kind == FUNC_T) o->type = pointer(&f, o->type);
+        if (!record_abi(o->type)) unsupported(p, param);
         reserve(&f, o, spec);
     }
     for (Node *s = decl->next->child; s; s = s->next) check(&f, s, false);
@@ -892,5 +989,5 @@ void compile_unit_end(Parser *p) {
         if (!o->type->size) error_at(p, NULL, "object '%s' has incomplete type", o->name);
         else emit_object(p, o);
     }
-    for (Object *o = unit->strings; o; o = o->next) emit_object(p, o);
+    for (Object *o = unit->private_data; o; o = o->next) emit_object(p, o);
 }

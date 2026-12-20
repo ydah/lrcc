@@ -27,18 +27,26 @@ struct Type {
     Type *base;
 };
 
-typedef struct Object {
+typedef struct Reloc {
+    int offset;
     const char *name;
+    int64_t addend;
+    struct Reloc *next;
+} Reloc;
+
+typedef struct Object {
+    const char *name, *symbol;
     Type *type;
     int depth, slot;
     bool tag, alias, defined, local, readonly, tentative, constant, enumerator;
     int64_t value;
     unsigned char *bytes;
+    Reloc *relocs;
     struct Object *next;
 } Object;
 
 typedef struct {
-    Object *globals, *strings;
+    Object *globals, *private_data;
     int literal_count;
 } Unit;
 
@@ -73,7 +81,7 @@ static inline Type *type(Node *n) { return sem(n)->type; }
 typedef struct Inst {
     const char *op, *name;
     Type *type;
-    int dest, a, b;
+    int dest, a, b, result_slot;
     int64_t imm;
     int *args;
     Type *from, **arg_types;
@@ -88,7 +96,7 @@ typedef struct {
     Object *objects;
     Label *named_labels;
     Sem *current_switch;
-    int slots, depth, labels, next_break, next_continue;
+    int slots, depth, labels, next_break, next_continue, sret;
     Inst *first, *last;
 } Function;
 

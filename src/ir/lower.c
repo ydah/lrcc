@@ -146,7 +146,7 @@ static int atomic_op(Function *f, const char *op, Type *t, int addr, int value, 
 
 static int atomic_update(Function *f, const char *op, Type *t, Type *calc,
                          int addr, int rhs, bool post) {
-    if (calc->kind != FLOAT_T && t->kind != BOOL_T && !t->bits &&
+    if (calc->kind != FLOAT_T && calc->bits <= 64 && t->kind != BOOL_T && !t->bits &&
         (!strcmp(op, "+") || !strcmp(op, "-"))) {
         int delta = *op == '+' ? rhs : emit(f, "neg", t, rhs, 0)->dest;
         int prev = atomic_op(f, "atomic_add", t, addr, delta, 0);
@@ -341,9 +341,12 @@ static int expr(Function *f, Node *n) {
     if (assign) op = intern(f->p, op, len - 1);
     if (assign && type(a)->nonatomic) {
         Type *calc = sem(n)->op_type;
-        int rhs = expr(f, b);
-        if (t->kind == PTR_T) rhs = scale(f, rhs, t->base);
-        else if (strcmp(op, "<<") && strcmp(op, ">>")) rhs = convert(f, rhs, type(b), calc);
+        bool shift = !strcmp(op, "<<") || !strcmp(op, ">>");
+        int rhs = converted(f, b, shift || t->kind == PTR_T ? &long_type : calc);
+        if (t->kind == PTR_T) {
+            calc = t;
+            rhs = scale(f, rhs, t->base);
+        }
         return atomic_update(f, op, t, calc, addr, rhs, false);
     }
     int x = assign ? (t->bits > 64 ? addr : load(f, t, addr, sem(a)->field)) : expr(f, a);

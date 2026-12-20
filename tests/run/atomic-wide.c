@@ -14,5 +14,14 @@ int main(void) {
     if (p != a + 1) return 3;
     if (atomic_fetch_add(&p, 1) != a + 1 || p != a + 2) return 4;
     if (atomic_fetch_sub(&x, high) != (high << 1) + 4 || x != high + 4) return 5;
+    _Atomic int k = 1;
+    U count = 20;
+    k += count;
+    if (k != 21) return 6;
+    count = 1;
+    k <<= count;
+    if (k != 42) return 7;
+    p -= count;
+    if (p != a + 1) return 8;
     return 42;
 }

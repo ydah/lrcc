@@ -3,7 +3,9 @@
 #if __STDC_HOSTED__ && __has_include_next(<limits.h>)
 #include_next <limits.h>
 #endif
+#ifndef __STDC_VERSION_LIMITS_H__
 #define __STDC_VERSION_LIMITS_H__ 202311L
+#endif
 #ifndef CHAR_BIT
 #define CHAR_BIT 8
 #define SCHAR_MIN (-127 - 1)

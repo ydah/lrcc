@@ -90,6 +90,40 @@ static const char *end_token(Parser *p, Token *at, const char *s) {
     return s + punct_len(s);
 }
 
+static const char *identifier(Parser *p, Token *at, const char *s, const char *end) {
+    if (!memchr(s, '\\', end - s)) return intern(p, s, end - s);
+    char *buf = alloc_mem(&p->unit, end - s + 1), *dest = buf;
+    while (s < end) {
+        if (!ucn(s)) {
+            *dest++ = *s++;
+            continue;
+        }
+        int count = s[1] == 'u' ? 4 : 8;
+        s += 2;
+        if (end - s < count) break; /* diagnosed by skip_ucn */
+        unsigned value = 0;
+        while (count--) {
+            unsigned char c = *s++;
+            value = (value << 4) + (isdigit(c) ? c - '0' : tolower(c) - 'a' + 10);
+        }
+        if (value < 0xa0 || value > 0x10ffff || (value >= 0xd800 && value <= 0xdfff)) {
+            error_at(p, at, "invalid code point in identifier");
+            break;
+        }
+        if (value < 0x800) *dest++ = (char)(0xc0 | value >> 6);
+        else {
+            if (value < 0x10000) *dest++ = (char)(0xe0 | value >> 12);
+            else {
+                *dest++ = (char)(0xf0 | value >> 18);
+                *dest++ = (char)(0x80 | ((value >> 12) & 63));
+            }
+            *dest++ = (char)(0x80 | ((value >> 6) & 63));
+        }
+        *dest++ = (char)(0x80 | (value & 63));
+    }
+    return intern(p, buf, dest - buf);
+}
+
 Token *tokenize(Parser *p, const char *file, const char *src) {
     if (!strncmp(src, "\xef\xbb\xbf", 3)) src += 3;
     size_t n = strlen(src);
@@ -146,7 +180,8 @@ Token *tokenize(Parser *p, const char *file, const char *src) {
              is(previous, "__has_include_next") || is(previous, "__has_embed"))));
         const char *end = header ? s + strcspn(s, ">\n") : end_token(p, &t, s);
         if (header && *end == '>') ++end;
-        t.text = intern(p, s, end - s);
+        t.text = !literal(s) && (ident_start(*s) || ucn(s))
+            ? identifier(p, &t, s, end) : intern(p, s, end - s);
         if (is(&t, "%:")) t.text = "#";
         if (is(&t, "%:%:")) t.text = "##";
         previous = tail;

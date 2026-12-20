@@ -86,12 +86,33 @@ void define(PP *pp, Token *name) {
         t = t->next;
     }
     m->body = t;
+    int depth = 0;
     for (; t; t = t->next) {
         if (is(t, "##") && (t == m->body || !t->next))
             error_at(pp->p, t, "paste operator at end of replacement list");
-        if (!m->variadic && (is(t, "__VA_OPT__") || is(t, "__VA_ARGS__")))
+        if (m->function && is(t, "#") && !is(t->next, "__VA_OPT__")) {
+            Token *a = m->params;
+            while (a && !is(t->next, a->text)) a = a->next;
+            if (!a) error_at(pp->p, t, "expected parameter after '#'");
+        }
+        if (depth) {
+            if (is(t, "__VA_OPT__")) error_at(pp->p, t, "nested __VA_OPT__");
+            if (is(t, "##") && depth == 1 && is(t->next, ")"))
+                error_at(pp->p, t, "paste operator at end of __VA_OPT__");
+            depth += is(t, "(") - is(t, ")");
+        } else if (is(t, "__VA_OPT__")) {
+            if (!is(t->next, "(")) error_at(pp->p, t, "expected '(' after __VA_OPT__");
+            else {
+                t = t->next;
+                depth = 1;
+                if (is(t->next, "##")) error_at(pp->p, t, "paste operator at start of __VA_OPT__");
+            }
+            if (!m->variadic) error_at(pp->p, t, "expected variadic macro");
+        }
+        if (!m->variadic && is(t, "__VA_ARGS__"))
             error_at(pp->p, t, "expected variadic macro");
     }
+    if (depth) error_at(pp->p, name, "unterminated __VA_OPT__");
     Macro **slot = lookup(pp, name->text);
     if (*slot) m->next = (*slot)->next;
     *slot = m;
@@ -111,7 +132,8 @@ static Token *stringify(PP *pp, Token *at, Token *t) {
     char *buf = reserve(pp, n), *d = buf;
     *d++ = '"';
     for (Token *it = t; it; it = it->next) {
-        if (it != t && (it->space || it->bol)) *d++ = ' ';
+        if (!*it->text) continue;
+        if (d != buf + 1 && (it->space || it->bol)) *d++ = ' ';
         for (const char *s = it->text; *s; ++s) {
             if (*s == '"' || *s == '\\') *d++ = '\\';
             *d++ = *s;
@@ -187,7 +209,7 @@ static void paste(PP *pp, Token *left, Token *right) {
 
 static Token *substitute(PP *pp, Macro *m, Arg *args, Token *t, Token *end) {
     Token head = {0}, *tail = &head;
-    bool join = false, empty = false;
+    bool join = false;
     for (; t != end; t = t->next) {
         if (is(t, "##")) {
             join = true;
@@ -195,47 +217,44 @@ static Token *substitute(PP *pp, Macro *m, Arg *args, Token *t, Token *end) {
         }
         Token *piece;
         bool space = t->space;
+        bool quote = m->function && is(t, "#");
+        if (quote) t = t->next;
         Arg *a = arg_named(args, t);
-        if (is(t, "#") && m->function) {
-            a = arg_named(args, t->next);
-            if (!a) {
-                error_at(pp->p, t, "expected parameter after '#'");
-                return NULL;
-            }
-            piece = stringify(pp, t, a->raw);
-            t = t->next;
-        } else if (is(t, "__VA_OPT__")) {
-            if (!is(t->next, "(")) {
-                error_at(pp->p, t, "expected '(' after __VA_OPT__");
-                return NULL;
-            }
+        if (is(t, "__VA_OPT__")) {
             Token *start = t->next->next;
             int depth = 1;
             for (t = start; t != end; t = t->next) {
                 depth += is(t, "(") - is(t, ")");
                 if (!depth) break;
             }
-            if (t == end) {
-                error_at(pp->p, m->name, "unterminated __VA_OPT__");
-                return NULL;
-            }
             Arg *rest = args;
             while (rest && rest->next) rest = rest->next;
             piece = rest && prescan(pp, rest) ? substitute(pp, m, args, start, t) : NULL;
         } else if (a) {
-            piece = join || is(t->next, "##") ? clone_list(pp, a->raw) : prescan(pp, a);
+            piece = quote || join || is(t->next, "##") ? clone_list(pp, a->raw) : prescan(pp, a);
         } else piece = copy(pp, t);
 
+        if (quote) piece = stringify(pp, t, piece);
+        if (!piece && (join || is(t->next, "##"))) {
+            piece = copy(pp, t);
+            piece->text = "";
+        }
         if (piece) piece->space = space;
-        bool placeholder = !piece;
-        if (join && !empty && tail != &head && piece) {
-            paste(pp, tail, piece);
+        if (join && tail != &head && piece) {
+            if (!*tail->text) tail->text = piece->text;
+            else if (*piece->text) paste(pp, tail, piece);
             piece = piece->next;
         }
-        empty = placeholder && (!join || empty);
         join = false;
         tail->next = piece;
         while (tail->next) tail = tail->next;
+    }
+    if (!end) {
+        Token **slot = &head.next;
+        while (*slot) {
+            if (*(*slot)->text) slot = &(*slot)->next;
+            else *slot = (*slot)->next;
+        }
     }
     return head.next;
 }
@@ -308,7 +327,7 @@ static void builtin(PP *pp, const char *name, const char *value) {
 
 void init_macros(PP *pp) {
     static const char *const macros[] = {
-        "__STDC__ 1", "__STDC_VERSION__ 202311L", "__lrcc__ 1",
+        "__STRICT_ANSI__ 1", "__STDC__ 1", "__STDC_VERSION__ 202311L", "__lrcc__ 1",
         "__STDC_NO_ATOMICS__ 1", "__STDC_UTF_16__ 1", "__STDC_UTF_32__ 1",
         "__STDC_EMBED_FOUND__ 1", "__STDC_EMBED_EMPTY__ 2", "__STDC_EMBED_NOT_FOUND__ 0",
         "__x86_64__ 1", "__x86_64 1", "__amd64__ 1", "__amd64 1", "__linux__ 1",

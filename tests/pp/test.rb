@@ -136,4 +136,21 @@ Dir.mktmpdir do |dir|
   check.call("x + +1", "#define P +\nx P+1")
   check.call("P + 1", "%:define M(x) x %:%: 1\nP + M()")
   check.call("yes", "#define lib bad\n#if __has_include(<lib.h>)\nyes\n#endif", "-I#{dir}")
+
+  check.call("1", "__STRICT_ANSI__")
+  check.call("42", "#define π 42\n\\u03c0")
+  check.call("42", "#define X _Pragma(\"STDC FP_CONTRACT OFF\")\nX 42")
+  check.call('"" "A+A"', <<~C)
+    #define MASK(x, ...) #__VA_OPT__(x+x)
+    MASK(A) MASK(A,1)
+  C
+  check.call("a b", <<~C)
+    #define KEEP(x, ...) __VA_OPT__(a x ## x) ## b
+    KEEP(, value)
+  C
+  pp.call("#define F(x) #y", bad: /parameter/)
+  pp.call("#define F(...) __VA_OPT__(##x)", bad: /paste/)
+  pp.call("#define F(...) __VA_OPT__(__VA_OPT__(x))", bad: /nested/)
+  pp.call("#define F(...) __VA_OPT__(x", bad: /unterminated/)
+  pp.call("#if 0\n#else\n#else\n#endif", bad: /after/)
 end

@@ -255,6 +255,41 @@ static Token *include_file(PP *pp, Token *cmd, Token *arg) {
     return out;
 }
 
+static void pragma(PP *pp, Token *arg) {
+    if (is(arg, "once")) {
+        Token *entry = copy(pp, arg);
+        entry->text = pp->path;
+        entry->next = pp->once;
+        pp->once = entry;
+    }
+}
+
+static Token *pragmas(PP *pp, Token *t) {
+    Token **slot = &t;
+    while (*slot) {
+        Token *op = *slot;
+        if (!is(op, "_Pragma")) {
+            slot = &op->next;
+            continue;
+        }
+        Token *arg = is(op->next, "(") ? op->next->next : NULL;
+        const char *start = arg ? strchr(arg->text, '"') : NULL;
+        if (!start || !is(arg->next, ")")) {
+            error_at(pp->p, op, "expected _Pragma(\"...\")");
+            return NULL;
+        }
+        char *buf = reserve(pp, strlen(start) + 1), *d = buf;
+        for (const char *s = start + 1; *s && *s != '"'; ++s) {
+            if (*s == '\\' && (s[1] == '"' || s[1] == '\\')) ++s;
+            *d++ = *s;
+        }
+        pragma(pp, tokenize(pp->p, op->file, buf));
+        *slot = arg->next->next;
+        if (*slot) (*slot)->bol |= op->bol;
+    }
+    return t;
+}
+
 static Token *process(PP *pp, const char *path, FILE *fp) {
     Parser *p = pp->p;
     Token at = { .file = path, .line = 1, .column = 1 };
@@ -286,7 +321,7 @@ static Token *process(PP *pp, const char *path, FILE *fp) {
             continue;
         }
         if (!directive) {
-            tail->next = p->cpp_output ? t : expand(pp, t);
+            tail->next = p->cpp_output ? t : pragmas(pp, expand(pp, t));
             while (tail->next) tail = tail->next;
         } else if (cmd) {
             if (is(cmd, "line") || (p->cpp_output && isdigit((unsigned char)*cmd->text))) {
@@ -308,14 +343,8 @@ static Token *process(PP *pp, const char *path, FILE *fp) {
             else if (is(cmd, "include") || is(cmd, "include_next") || is(cmd, "embed")) {
                 tail->next = include_file(pp, cmd, arg);
                 while (tail->next) tail = tail->next;
-            } else if (is(cmd, "pragma")) {
-                if (is(arg, "once")) {
-                    Token *entry = copy(pp, arg);
-                    entry->text = path;
-                    entry->next = pp->once;
-                    pp->once = entry;
-                }
-            } else error_at(p, cmd, "unsupported preprocessing directive");
+            } else if (is(cmd, "pragma")) pragma(pp, arg);
+            else error_at(p, cmd, "unsupported preprocessing directive");
         }
         t = next;
     }

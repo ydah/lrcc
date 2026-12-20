@@ -1555,9 +1555,12 @@ static void declaration(Function *f, Node *n) {
                                           aggregate ? o->bytes + i->offset : (unsigned char *)&o->value);
                         continue;
                     } else {
-                        if (i->expr && !(type(i->expr)->bits > 64 ? narrow_constant(i->expr, i->type, &v)
-                                                                 : eval_integer(i->expr, &v)))
-                            error_at(f->p, d->tok, "initializer is not a constant expression");
+                        if (i->expr) {
+                            Type *src = type(i->expr);
+                            bool ok = floating(src) || src->bits > 64
+                                ? narrow_constant(i->expr, i->type, &v) : eval_integer(i->expr, &v);
+                            if (!ok) error_at(f->p, d->tok, "initializer is not a constant expression");
+                        }
                         v = convert_integer(i->type, v);
                     }
                     if (i->field) {

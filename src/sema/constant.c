@@ -189,7 +189,10 @@ bool eval_wide(Node *n, Type *t, uint64_t *out) {
 bool narrow_constant(Node *n, Type *to, int64_t *v) {
     uint64_t x[BITINT_WORDS];
     Type *t = type(n);
-    if (t->bits <= 64) {
+    if (floating(t)) {
+        if (!to || !float_to_integer(n, to, x)) return false;
+        *v = convert_integer(to, x[0]);
+    } else if (t->bits <= 64) {
         if (!wide_expr(n, sem(n)->op_type, x)) return false;
         *v = x[0];
     } else {

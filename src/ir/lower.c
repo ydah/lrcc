@@ -224,7 +224,7 @@ static int address(Function *f, Node *n) {
         Object *obj = sem(n)->obj;
         if (obj->type->bound) return obj->slot;
         if (obj->slot) return local(f, obj->slot);
-        Inst *i = emit(f, obj->local ? "symbol" : "global", &long_type, 0, 0);
+        Inst *i = emit(f, obj->tls ? "tls" : obj->local ? "symbol" : "global", &long_type, 0, 0);
         i->name = obj->symbol ? obj->symbol : obj->name;
         return i->dest;
     }

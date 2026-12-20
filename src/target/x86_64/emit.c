@@ -224,6 +224,13 @@ static void instruction(Function *f, Inst *i, Arguments *params) {
         fputs("\tsubq %rax, %rsp\n\tandq $-16, %rsp\n\tmovq %rsp, %rax\n", out);
     } else if (!strcmp(op, "alloca")) {
         fprintf(out, "\tleaq -%d(%%rbp), %%rax\n", (int)i->imm * 8);
+    } else if (!strcmp(op, "tls")) {
+        if (f->p->darwin)
+            fprintf(out, "\tmovq _%s@TLVP(%%rip), %%rdi\n\tcallq *(%%rdi)\n", i->name);
+        else
+            // The linker can relax this 16-byte general dynamic sequence to local exec.
+            fprintf(out, "\tdata16 leaq %s@TLSGD(%%rip), %%rdi\n"
+                         "\t.value 0x6666\n\trex64\n\tcall __tls_get_addr@PLT\n", i->name);
     } else if (!strcmp(op, "global")) {
         fprintf(out, "\tmovq %s%s@GOTPCREL(%%rip), %%rax\n", f->p->darwin ? "_" : "", i->name);
     } else if (!strcmp(op, "symbol")) {
@@ -277,15 +284,24 @@ static void instruction(Function *f, Inst *i, Arguments *params) {
 void emit_object(Parser *p, Object *o) {
     FILE *out = p->out;
     const char *prefix = p->darwin ? "_" : "";
-    if (o->readonly && o->relocs)
+    if (o->tls && p->darwin) {
+        fputs("\t.section __DATA,__thread_vars,thread_local_variables\n\t.balign 8\n", out);
+        if (!o->local) fprintf(out, "\t.globl _%s\n", o->name);
+        fprintf(out, "_%s:\n\t.quad __tlv_bootstrap, 0, _%s$tlv$init\n", o->name, o->name);
+        fputs("\t.section __DATA,__thread_data,thread_local_regular\n", out);
+    } else if (o->tls)
+        fputs(o->defined ? "\t.section .tdata,\"awT\",@progbits\n" :
+                           "\t.section .tbss,\"awT\",@nobits\n", out);
+    else if (o->readonly && o->relocs)
         fputs(p->darwin ? "\t.section __DATA_CONST,__const\n" : "\t.section .data.rel.ro,\"aw\",@progbits\n", out);
     else if (o->readonly && o->defined)
         fputs(p->darwin ? "\t.const\n" : "\t.section .rodata\n", out);
     else fputs(o->defined || p->darwin ? "\t.data\n" : "\t.bss\n", out);
-    if (!o->local) fprintf(out, "\t.globl %s%s\n", prefix, o->name);
+    bool tlv = o->tls && p->darwin;
+    if (!o->local && !tlv) fprintf(out, "\t.globl %s%s\n", prefix, o->name);
     if (!p->darwin) fprintf(out, "\t.type %s, @object\n", o->name);
-    fprintf(out, "\t.balign %d\n%s%s:\n",
-            o->alignment ? o->alignment : o->type->align, prefix, o->name);
+    fprintf(out, "\t.balign %d\n%s%s%s:\n",
+            o->alignment ? o->alignment : o->type->align, prefix, o->name, tlv ? "$tlv$init" : "");
     if (!o->defined) fprintf(out, "\t.zero %d\n", o->type->size);
     else if (o->bytes || o->relocs) {
         Reloc *r = o->relocs;

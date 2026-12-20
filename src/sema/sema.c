@@ -438,9 +438,9 @@ static Object *bind(Function *f, Node *d, Type *t, Node *specs, bool definition)
         error_at(f->p, id->tok, "register at file scope");
     else if (tls && f->depth && !has(specs, "static") && !has(specs, "extern"))
         error_at(f->p, id->tok, "thread_local requires static or extern");
-    else if (tls && (!has(specs, "extern") || definition))
-        error_at(f->p, id->tok, "unsupported thread_local definition");
     Object *o = lookup(f, id);
+    if (o && !o->depth && f->depth && has(specs, "extern") && o->tls != tls)
+        error_at(f->p, id->tok, "inconsistent thread_local");
     if (o && o->depth == f->depth) {
         if (o->tls != tls) error_at(f->p, id->tok, "inconsistent thread_local");
         if (f->depth || (o->defined && definition))
@@ -1003,7 +1003,6 @@ static Type *expr(Function *f, Node *n) {
         s->obj = lookup(f, n);
         if (!s->obj) error_at(p, n->tok, "undeclared identifier '%s'", n->tok->text);
         else {
-            if (s->obj->tls) error_at(p, n->tok, "unsupported thread_local access");
             if (f->inline_fn && !s->obj->depth && s->obj->local)
                 f->inline_fn->inline_violation = n->tok;
             s->type = s->obj->type;
@@ -1267,7 +1266,7 @@ static const char *static_address(Node *n, bool address_of, uint64_t *addend) {
     if (!address_of && type(n)->kind != ARRAY_T && type(n)->kind != FUNC_T) return NULL;
     if (is(n, "id") || is(n, "string")) {
         Object *o = sem(n)->obj;
-        if (!o || o->enumerator) return NULL;
+        if (!o || o->enumerator || o->tls) return NULL;
         return o->depth ? o->symbol : o->name;
     }
     if (is(n, ".") || is(n, "->")) {

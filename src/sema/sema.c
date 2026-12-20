@@ -23,6 +23,7 @@ static Type va_list_type = {.kind = ARRAY_T, .size = 24, .align = 8, .base = &va
 static Type uchar_type = {.kind = INT_T, .size = 1, .align = 1, .unsig = true};
 static Type char_type = {.kind = INT_T, .size = 1, .align = 1};
 static Type *expr(Function *, Node *);
+static void check(Function *, Node *, bool);
 static void initialize(Function *, Type *, Node *, int, Init ***);
 static void reserve(Function *, Object *, Node *);
 static Type *enumeration(Function *, Node *);
@@ -116,7 +117,7 @@ static void check_specifiers(Function *f, Node *spec) {
     int ordinary = 0, tls = 0, automatic = 0, constant = 0;
     for (Node *s = spec->child; s; s = s->next) {
         if (is(s, "unsigned") || is(s, "signed")) signs++;
-        if (is(s, "char") || is(s, "_BitInt")) chars++;
+        if (is(s, "char") || is(s, "_BitInt") || is(s, "__int128")) chars++;
         if (is(s, "short") || is(s, "long")) lengths++;
         if (is(s, "int")) ints++;
         if (is(s, "float")) floats++;
@@ -161,6 +162,11 @@ static Type *specifier_type(Function *f, Node *specs) {
         }
         if (is(s, "struct") || is(s, "union")) return record(f, s);
         if (is(s, "enum")) return enumeration(f, s);
+        if (is(s, "__int128")) {
+            Type *t = bitint(f,s,128,unsig);
+            t->align = 16;
+            return t;
+        }
         if (is(s, "_BitInt")) return bitint(f, s, required_constant(f, s->child), unsig);
         if (is(s, "typeof") || is(s, "typeof_unqual")) {
             Type *t = expr(f, s->child);
@@ -341,7 +347,7 @@ static Type *array_type(Function *f, Node *d, Type *base) {
         dynamic = !eval_integer(len, &count);
     }
     if ((!base->size && !base->bound) ||
-        (!dynamic && len && (count <= 0 || (base->size && count > INT_MAX / base->size)))) {
+        (!dynamic && len && (count < 0 || (!count && !f->p->gnu) || (base->size && count > INT_MAX / base->size)))) {
         error_at(f->p, d->tok, "invalid array size");
         return &int_type;
     }
@@ -642,7 +648,9 @@ static Type *record(Function *f, Node *n) {
     Type *r = o && o->depth == f->depth && !o->type->size ? o->type :
               derived(f, NULL, RECORD_T, 0);
     r->is_union = is(n, "union");
-    r->align = 1;
+    bool packed = f->p->gnu && gnu_attribute(n,"packed");
+    r->align = gnu_alignment(f->p,n);
+    if (!r->align) r->align = 1;
     if (is(tag, "id") && (!o || o->type != r)) bind_tag(f, tag, r);
     Node *last_member = NULL;
     for (Node *field = fields ? fields->child : NULL; field; field = field->next)
@@ -665,6 +673,9 @@ static Type *record(Function *f, Node *n) {
             Node *decl = width ? (d->child == width ? NULL : d->child) : d;
             Type *t = anonymous ? base : declarator(f, decl, base, &id);
             int align = alignment(f, spec, t, !width);
+            if (packed || (f->p->gnu && gnu_attribute(d,"packed"))) align = 1;
+            int requested = gnu_alignment(f->p,d);
+            if (requested > align) align = requested;
             if (width) {
                 if ((t->kind != INT_T && t->kind != BOOL_T) || t->nonatomic || t->size > 8) {
                     error_at(f->p, d->tok, "invalid bit-field type");
@@ -690,7 +701,7 @@ static Type *record(Function *f, Node *n) {
                     m->width = (int)w;
                     *tail = m;
                     tail = &m->next;
-                    if (t->align > r->align) r->align = t->align;
+                    if (align > r->align) r->align = align;
                 }
                 if (pos + w > bits) bits = pos + w;
                 size = (int)((bits + 7) / 8);
@@ -1050,7 +1061,12 @@ static Type *expr(Function *f, Node *n) {
     Parser *p = f->p;
     Node *a = n->child, *b = a ? a->next : NULL;
     Sem *s = annotate(f, n);
-    if (is(n, "literal")) {
+    if (is(n, "stmt_expr")) {
+        if (!f->depth) error_at(p,n->tok,"statement expression outside function");
+        check(f,a,false);
+        Node *last = a->child ? a->child->tail : NULL;
+        s->type = is(last,"expr") ? type(last->child) : &void_type;
+    } else if (is(n, "literal")) {
         if (is(a, "extern") || is(a, "auto")) {
             error_at(p, a->tok, "invalid storage class for compound literal");
             return s->type;
@@ -1111,6 +1127,16 @@ static Type *expr(Function *f, Node *n) {
         if (!((s->type->kind == INT_T && s->type->size >= 4) ||
               (floating(s->type) && s->type->size >= 8) || s->type->kind == PTR_T))
             error_at(p, n->tok, "unsupported va_arg type");
+    } else if (p->gnu && is(n,"call") && is(a,"id") &&
+               (!strcmp(a->tok->text,"__builtin_nanf") || !strcmp(a->tok->text,"__builtin_inff"))) {
+        bool nan = !strcmp(a->tok->text,"__builtin_nanf");
+        Node *arg = b->child;
+        if (nan ? !is(arg,"string") || arg->next || strcmp(arg->tok->text,"\"\"") : arg != NULL)
+            error_at(p,n->tok,"invalid arguments to %s",a->tok->text);
+        n->kind = "number";
+        n->child = NULL;
+        s->type = &float_type;
+        s->value = nan ? 0x7fc00000 : 0x7f800000;
     } else if (is(n, "call") && (complex_builtin(f, n) || atomic_builtin(f, n))) {
         return s->type;
     } else if (is(n, "call") && va_builtin(f, n)) {
@@ -1151,6 +1177,8 @@ static Type *expr(Function *f, Node *n) {
         s->type = &ulong_type;
         if (sem(a)->field) error_at(p, n->tok, "sizeof applied to a bit-field");
         s->value = is(n, "sizeof") ? t->size : t->align;
+        if (is(n,"alignof") && sem(a)->obj && sem(a)->obj->alignment)
+            s->value = sem(a)->obj->alignment;
         if (!s->value && !t->bound) error_at(p, n->tok, "incomplete type");
     } else if (is(n, ".") || is(n, "->")) {
         Type *t = is(n, "->") ? value(f, a) : expr(f, a);
@@ -1371,7 +1399,7 @@ static const char *static_address(Node *n, bool address_of, uint64_t *addend) {
     if (is(n, "id") || is(n, "string")) {
         Object *o = sem(n)->obj;
         if (!o || o->enumerator || o->tls) return NULL;
-        return o->depth ? o->symbol : o->name;
+        return o->depth ? o->symbol : symbol(o);
     }
     if (is(n, ".") || is(n, "->")) {
         *addend += sem(n)->value;
@@ -1404,6 +1432,36 @@ static void declaration(Function *f, Node *n) {
         bool infer = has(specs, "auto") && inferred(specs);
         if (!infer && has(specs, "alignas"))
             o->alignment = alignment(f, specs, o->type, o->type->kind != FUNC_T);
+        for (Node *a = d->attrs; a; a = a->next) {
+            if (!is(a,"asm_name")) continue;
+            unsigned char *bytes;
+            int len = literal_bytes(f->p,a->child,&bytes,NULL);
+            const char *name = (const char *)bytes;
+            if (!len || (int)strspn(name,"_.$abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789") != len)
+                error_at(f->p,a->tok,"invalid assembler name");
+            else if (o->symbol && strcmp(o->symbol + f->p->darwin,name))
+                error_at(f->p,a->tok,"conflicting assembler name");
+            else if (f->depth && !has(specs,"extern") && o->type->kind != FUNC_T)
+                error_at(f->p,a->tok,"assembler name requires linkage");
+            else if (f->p->darwin) {
+                char *raw = alloc_mem(&f->p->unit,len+2);
+                raw[0] = '*';
+                memcpy(raw+1,name,len);
+                o->symbol = raw;
+            } else o->symbol = intern(f->p,name,len);
+        }
+        Node *mode = f->p->gnu ? gnu_attribute(d,"mode") : NULL;
+        if (mode) {
+            Token *arg = mode->next ? mode->next->tok->next : NULL;
+            if (o->type->kind == INT_T && arg && arg->next && !strcmp(arg->next->text,")") &&
+                (!strcmp(arg->text,"__word__") || !strcmp(arg->text,"word")))
+                o->type = o->type->unsig ? &ulong_type : &long_type;
+            else error_at(f->p,mode->tok,"unsupported mode attribute");
+        }
+        int align = gnu_alignment(f->p,d);
+        if (align > o->alignment) o->alignment = align;
+        align = gnu_alignment(f->p,n);
+        if (align > o->alignment) o->alignment = align;
         if (o->type->kind == FUNC_T) continue;
         if (f->depth && has(specs, "extern")) {
             if (d->next) error_at(f->p, d->tok, "block-scope extern cannot have an initializer");
@@ -1513,7 +1571,7 @@ static void declaration(Function *f, Node *n) {
             }
         } else if (has(specs, "constexpr"))
             error_at(f->p, d->tok, "constexpr object requires an initializer");
-        if (o->symbol) {
+        if (o->symbol && f->depth) {
             if (!o->type->size) error_at(f->p, d->tok, "object has incomplete type");
             Object *data = alloc_mem(&f->p->unit, sizeof *data);
             *data = *o;
@@ -1541,6 +1599,32 @@ static void check_jump(Parser *p, Token *tok, VMScope *from, VMScope *to) {
     if (from != to) error_at(p, tok, "jump into scope of variably modified type");
 }
 
+static void assembly(Function *f, Node *n) {
+    for (Node *group = n->child->next; group; group = group->next) {
+        if (is(group,"clobbers")) continue;
+        bool output = is(group,"outputs");
+        for (Node *op = group->child; op; op = op->next) {
+            const char *c = op->tok->text + 1;
+            if (output) {
+                if (*c == '=' || *c == '+') ++c;
+                else error_at(f->p,op->tok,"missing output constraint");
+                if (*c == '&') ++c;
+            }
+            Type *t = expr(f,op->child);
+            Sem *s = annotate(f,op);
+            if (!*c || !strchr(output ? "rqmadcbSD" : "rqmadcbSDi0123456789", *c) ||
+                strcmp(c+1,"\""))
+                error_at(f->p,op->tok,"unsupported asm constraint");
+            if ((t->kind != INT_T && t->kind != BOOL_T && t->kind != PTR_T) || t->size > 8)
+                error_at(f->p,op->tok,"expected integer or pointer asm operand");
+            s->lvalue = output || *c == 'm';
+            if (s->lvalue && (!sem(op->child)->lvalue || sem(op->child)->field))
+                error_at(f->p,op->tok,"expected addressable asm operand");
+            if (*c == 'i') s->value = required_constant(f,op->child);
+        }
+    }
+}
+
 static void check(Function *f, Node *n, bool loop) {
     Parser *p = f->p;
     Node *a = n->child, *b = a ? a->next : NULL;
@@ -1548,6 +1632,7 @@ static void check(Function *f, Node *n, bool loop) {
         (!n->next || is(n->next, "decl") || is(n->next, "static_assert")))
         error_at(p, n->tok, "label must precede a statement");
     if (is(n, "empty")) return;
+    if (is(n, "asm")) { assembly(f,n); return; }
     if (is(n, "enum_forward")) { enumeration(f, n); n->kind = "empty"; return; }
     if (is(n, "static_assert")) { assertion(f, n); return; }
     if (is(n, "block") || is(n, "for")) {
@@ -1633,6 +1718,13 @@ static void check(Function *f, Node *n, bool loop) {
 void compile_external(Parser *p, Node *n) {
     if (p->syntax_only && !p->verify) return;
     check_attributes(p, n);
+    if (is(n,"asm")) {
+        if (n->child->next) error_at(p,n->tok,"extended asm outside function");
+        unsigned char *bytes;
+        literal_bytes(p,n->child,&bytes,NULL);
+        if (!p->errors && !p->syntax_only) fprintf(p->out,"%s\n",(char *)bytes);
+        return;
+    }
     if (is(n, "empty")) return;
     if (!p->sema) p->sema = alloc_mem(&p->unit, sizeof(Unit));
     Unit *unit = p->sema;
@@ -1659,7 +1751,7 @@ void compile_external(Parser *p, Node *n) {
     f.result = fn->type->base;
     f.variadic = fn->type->variadic;
     f.params = fn->type->params;
-    f.name = fn->name;
+    f.name = symbol(fn);
     f.local = fn->local;
     if (!fn->local && has(specs, "inline")) f.inline_fn = fn;
     Node *func = decl;

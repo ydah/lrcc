@@ -136,7 +136,7 @@ void emit_call(Function *f, Inst *i) {
     }
     fprintf(out, "\tmovl $%d, %%eax\n", args.vec);
     if (i->a) fprintf(out, "\tcall *-%d(%%rbp)\n", 8 * i->a);
-    else fprintf(out, "\tcall %s%s\n", f->p->darwin ? "_" : "", i->name);
+    else fprintf(out, "\tcall %s%s\n", prefix(f->p,i->name), raw_name(i->name));
     if (space) fprintf(out, "\taddq $%d, %%rsp\n", space);
     if (i->type->kind == BOOL_T) fputs("\tmovzbl %al, %eax\n", out);
     if (i->type->kind == FLOAT_T && !extended(i->type)) fputs("\tmovq %xmm0, %rax\n", out);

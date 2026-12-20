@@ -121,6 +121,7 @@ static inline Type *type(Node *n) { return sem(n)->type; }
 typedef struct Inst {
     const char *op, *name;
     Token *location;
+    Node *assembly;
     Type *type;
     int dest, a, b, result_slot;
     int64_t imm;
@@ -145,6 +146,9 @@ typedef struct {
 } Function;
 
 extern Type int_type, long_type, bool_type, double_type;
+Node *gnu_attribute(Node *, const char *);
+int gnu_alignment(Parser *, Node *);
+static inline const char *symbol(Object *o) { return o->symbol ? o->symbol : o->name; }
 void check_declaration_attributes(Parser *, Node *, Type *);
 void emit_extended(FILE *, Inst *);
 void emit_float_op(FILE *, Inst *);
@@ -152,6 +156,7 @@ void emit_float_cast(FILE *, Inst *);
 void optimize(Function *);
 void lower(Function *, Node *params, Node *body);
 void emit_x86(Function *);
+void emit_asm(Function *, Inst *);
 void emit_object(Parser *, Object *);
 Object *byte_object(Parser *, unsigned char *, int, bool);
 int literal_bytes(Parser *, Node *, unsigned char **, bool *);

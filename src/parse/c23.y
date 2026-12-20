@@ -10,7 +10,7 @@ void yyerror(YYLTYPE *, Parser *, const char *);
 %parse-param {Parser *p}
 %lex-param {Parser *p}
 %token NAME TYPE VARIABLE NUMBER STRING_LITERAL CHARACTER
-%token VA_ARG OFFSETOF
+%token VA_ARG OFFSETOF GNU_ASM GNU_ALIGNOF GNU_ATTR INT128
 %token ATTR_OPEN ATTR_NAME ATTR_ARGS ENUM_COLON ATOMIC_TS
 %token PTR ELLIPSIS COLONCOLON INC DEC SHL SHR LE GE EQ NE AND OR ASSIGN_OP
 %token VOID CHAR SHORT INT LONG FLOAT DOUBLE SIGNED UNSIGNED BOOL COMPLEX
@@ -49,6 +49,7 @@ external_declaration
         old_parameters(p,$1,$2);
         external(p,N("function",@1,$1,$3)); $$ = NULL;
     }
+    | assembly { external(p,$1); $$ = NULL; }
     | declaration { external(p,$1); $$ = NULL; }
     | ';' {
         if (!p->gnu) error_at(p,@1,"extra semicolon outside of a function");
@@ -79,7 +80,10 @@ declaration
     | ENUM opt(attrs) id ENUM_COLON enum_base ';' { $$ = attribute(N("enum_forward",@1,$3,$5),$2); }
     | attrs ';' { $$ = N("attributes",@1,$1); }
     ;
-init: var_decl opt(value) { $$ = N("init",@1,$1,$2); } ;
+init: var_decl opt(value) { $$ = N("init",@1,$1,$2); }
+    | var_decl GNU_ASM '(' strings ')' opt(attrs) opt(value) {
+        $$ = N("init",@1,attribute($1,SEQ(N("asm_name",@2,$4),$6)),$7);
+    } ;
 td_init: typedef_decl opt(value) { $$ = N("init",@1,$1,$2); } ;
 value: '=' initializer { $$ = $2; } ;
 inferred
@@ -123,7 +127,7 @@ qualifier: qualifier_kw { $$ = LEAF(@1->text,@1); } ;
 qualifier_kw: CONST | VOLATILE | RESTRICT | ATOMIC ;
 simple: simple_kw { $$ = LEAF(@1->text,@1); }
       | BITINT '(' conditional ')' { $$ = N("_BitInt",@1,$3); } ;
-simple_kw: CHAR | SHORT | INT | LONG | FLOAT | DOUBLE | SIGNED | UNSIGNED | COMPLEX ;
+simple_kw: CHAR | SHORT | INT | LONG | FLOAT | DOUBLE | SIGNED | UNSIGNED | COMPLEX | INT128 ;
 unique: enum_unique | record | enumeration
       | VOID { $$ = LEAF("void",@1); }
       | decimal { $$ = LEAF(@1->text,@1); }
@@ -218,7 +222,8 @@ abs_direct
     | abs_direct params opt(attrs) { $$ = attribute(N("func",@1,$1,$2),$3); } ;
 
 attrs: many(attr_group) ;
-attr_group: ATTR_OPEN csv(maybe_attr) ']' ']' { $$ = N("attr",@1,$2); } ;
+attr_group: GNU_ATTR csv(maybe_attr) ')' ')' { $$ = N("gnu_attr",@1,$2); }
+    | ATTR_OPEN csv(maybe_attr) ']' ']' { $$ = N("attr",@1,$2); } ;
 maybe_attr: %empty { $$ = NULL; }
     | attr_name opt(attr_args) { $$ = N("attribute",@1,$1,$2); }
     | attr_name COLONCOLON attr_name opt(attr_args) { $$ = N("attribute",@1,$1,$3,$4); } ;
@@ -247,7 +252,17 @@ unlabeled
     : ';' { $$ = LEAF("empty",@1); }
     | expression ';' { $$ = N("expr",@1,$1); }
     | attrs expression ';' { $$ = attribute(N("expr",@1,$2),$1); }
+    | assembly
     | control | attrs control { $$ = attribute($2,$1); } ;
+assembly: GNU_ASM opt(many(asm_qual)) '(' strings opt(asm_args) ')' ';' { $$ = N("asm",@1,$4,$5); } ;
+asm_qual: VOLATILE | INLINE ;
+asm_args: ':' opt(csv(asm_arg)) opt(asm_in) { $$ = SEQ(N("outputs",@1,$2),$3); }
+        | COLONCOLON opt(csv(asm_arg)) opt(asm_clobber) { $$ = SEQ(N("inputs",@1,$2),$3); }
+        ;
+asm_in: ':' opt(csv(asm_arg)) opt(asm_clobber) { $$ = SEQ(N("inputs",@1,$2),$3); }
+      | COLONCOLON csv(strings) { $$ = N("clobbers",@1,$2); } ;
+asm_clobber: ':' csv(strings) { $$ = N("clobbers",@1,$2); } ;
+asm_arg: STRING_LITERAL '(' expression ')' { $$ = N("operand",@1,$3); } ;
 control: scoped(compound) | scoped(selection) | scoped(iteration)
     | GOTO id ';' { $$ = N("goto",@1,$2); }
     | CONTINUE ';' { $$ = LEAF("continue",@1); }
@@ -275,6 +290,10 @@ primary
     | FALSE { $$ = LEAF("false",@1); }
     | NULLPTR { $$ = LEAF("nullptr",@1); }
     | '(' expression ')' { $$ = $2; }
+    | '(' scoped(compound) ')' {
+        if (!p->gnu) error_at(p,@1,"statement expression requires GNU mode");
+        $$ = N("stmt_expr",@1,$2);
+    }
     | GENERIC '(' assignment ',' csv(association) ')' { $$ = N("generic",@1,$3,$5); } ;
 strings: STRING_LITERAL { $$ = LEAF("string",@1); }
     | strings STRING_LITERAL { $1->child = SEQ($1->child,LEAF("string",@2)); $$ = $1; } ;
@@ -303,6 +322,8 @@ unary: postfix
     | '!' cast { $$ = N("!",@1,$2); }
     | SIZEOF unary { $$ = N("sizeof",@1,$2); }
     | SIZEOF '(' type_name ')' { $$ = N("sizeof",@1,$3); }
+    | GNU_ALIGNOF '(' expression ')' { $$ = N("alignof",@1,$3); }
+    | GNU_ALIGNOF '(' type_name ')' { $$ = N("alignof",@1,$3); }
     | ALIGNOF '(' type_name ')' { $$ = N("alignof",@1,$3); } ;
 cast: unary | '(' type_name ')' cast { $$ = N("cast",@1,$2,$4); } ;
 %rule binary(X,OP): X | binary(X,OP) OP X { $$ = N(@2->text,@1,$1,$3); } ;

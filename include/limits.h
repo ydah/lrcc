@@ -1,6 +1,13 @@
 #ifndef _LRCC_LIMITS_H
 #define _LRCC_LIMITS_H
 #if __STDC_HOSTED__ && __has_include_next(<limits.h>)
+#ifdef __GNUC__
+/* glibc otherwise searches for another compiler-provided limits.h. */
+#define _GCC_LIMITS_H_ 1
+#define LLONG_MIN (-9223372036854775807LL - 1LL)
+#define LLONG_MAX 9223372036854775807LL
+#define ULLONG_MAX 18446744073709551615ULL
+#endif
 #include_next <limits.h>
 #endif
 #if __STDC_VERSION__ >= 202311L && !defined(__STDC_VERSION_LIMITS_H__)
@@ -25,7 +32,9 @@
 #define LLONG_MIN (-9223372036854775807LL - 1LL)
 #define LLONG_MAX 9223372036854775807LL
 #define ULLONG_MAX 18446744073709551615ULL
+#ifndef MB_LEN_MAX
 #define MB_LEN_MAX 16
+#endif
 #endif
 #ifndef BOOL_WIDTH
 #define BOOL_WIDTH 1

@@ -61,6 +61,56 @@ Dir.mktmpdir do |dir|
         compile.call(std, source, reject: true)
       end
     end
+    compile.call("gnu23", <<~C)
+      #if defined(__STRICT_ANSI__) || !defined(__GNUC__) || __SIZEOF_INT128__ != 16
+      #error missing GNU mode
+      #endif
+      #include <limits.h>
+      typedef int word __attribute__((__mode__(__word__)));
+      static_assert(sizeof(word) == 8 && LLONG_MAX > INT_MAX);
+      __extension__ typedef unsigned __int128 wide;
+      struct __attribute__((__packed__)) P { char tag; int value; };
+      struct F { int count; char data[0]; };
+      static_assert(sizeof(struct F) == sizeof(int));
+      static_assert(sizeof(struct P)==5 && sizeof(wide)==16 && __alignof__(wide)==16);
+      static __attribute__((unused)) __inline__ __signed__ int plus(__const__ int *__restrict__ p) {
+        return *p + 1;
+      }
+      int alias(int) __asm__("lrcc_other");
+      int alias(int x) {return x;}
+      int data __asm__("lrcc_data") __attribute__((aligned(16))) = 40;
+      int *ptr = &data;
+      int main(void) {
+        float n = __builtin_nanf("");
+        if (n == n || !(__builtin_inff() > 1e30f)) return 2;
+        __volatile__ int y = 9;
+        __typeof__(*ptr) x = ({ int y = plus(ptr); y + 1; });
+        wide w = (wide)x << 86;
+        if (y != 9 || __alignof__(x) != 4 || (long)ptr % 16) return 1;
+        return alias((int)(w >> 86));
+      }
+    C
+    asm, err, status = Open3.capture3(compiler, "-std=gnu23", "-S", "-o", "-", "input.c")
+    abort "incorrect asm name: #{err}" unless status.success? && asm.include?("\nlrcc_other:") && asm.include?("\nlrcc_data:")
+    ["__attribute__((unused)) int x;", "int x asm(\"y\");",
+     "__int128 x;", "int f(void){return ({42;});}"].each do |source|
+      compile.call("c23", source, reject: true)
+    end
+    compile.call("gnu23", <<~C)
+      __asm__(".text");
+      int main(void) {
+        int a = 37, result;
+        asm("nop");
+        __asm__ __volatile__("addl %1, %0" : "+r"(a) : "i"(2) : "cc","memory");
+        asm("addl $1, %0" : "+m"(a));
+        asm("addl %2, %0" : "=a"(result) : "0"(a), "r"(2) : "cc");
+        asm volatile("" :: "r"(result) : "memory");
+        return result;
+      }
+    C
+    compile.call("gnu23", 'int f(void) { asm("" : "=r"(1)); }', reject: true)
+    compile.call("gnu23", 'int f(void) { asm("" :: "z"(1)); }', reject: true)
+    compile.call("c23", 'void f(void) { asm("nop"); }', reject: true)
     compile.call("c23", "int f(); int main(void) {return f(42);}", reject: true)
     compile.call("c23", "int f(x) int x; {return x;}", reject: true)
   end

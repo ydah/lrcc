@@ -94,6 +94,32 @@ static Token *arguments(Parser *p, Token *first) {
     return first;
 }
 
+static bool gnu_attribute_word(Token *t) {
+    return t && (!strcmp(t->text,"__attribute__") || !strcmp(t->text,"__attribute"));
+}
+
+// Move attributes ahead of storage specifiers to share C23 declaration parsing.
+static void leading_attribute(Parser *p) {
+    Token *before = NULL, *t = p->cur;
+    for (; t; t = t->next) {
+        int k = kind(p,t);
+        if (k != STATIC && k != EXTERN && k != INLINE && k != TYPEDEF && k != CONST &&
+            k != VOLATILE && k != REGISTER && k != NORETURN) break;
+        before = t;
+    }
+    if (!before || !gnu_attribute_word(t) || kind(p,t->next) != '(') return;
+    int depth = 0;
+    for (Token *end = t->next; end; end = end->next) {
+        if (!strcmp(end->text,"(")) depth++;
+        if (!strcmp(end->text,")") && --depth == 0) {
+            before->next = end->next;
+            end->next = p->cur;
+            p->cur = t;
+            return;
+        }
+    }
+}
+
 int yylex(YYSTYPE *value, YYLTYPE *loc, Parser *p) {
     *value = NULL;
     if (p->pending) {
@@ -101,6 +127,9 @@ int yylex(YYSTYPE *value, YYLTYPE *loc, Parser *p) {
         p->pending = NULL;
         return is_type(p,(*loc)->text) ? TYPE : VARIABLE;
     }
+    while (p->gnu && p->cur && !strcmp(p->cur->text,"__extension__"))
+        p->cur = p->cur->next;
+    if (p->gnu && !p->attr_depth) leading_attribute(p);
     Token *t = p->cur;
     if (!t) {
         *loc = p->last;
@@ -122,12 +151,36 @@ int yylex(YYSTYPE *value, YYLTYPE *loc, Parser *p) {
             error_at(p,t,"token requires C23");
     }
     if (p->attr_depth) {
-        if (k == ']') --p->attr_depth;
+        if (k == ')' && p->attr_depth < 0) ++p->attr_depth;
+        else if (k == ']' && p->attr_depth > 0) --p->attr_depth;
         else if (k == '(') {
             *loc = arguments(p,t);
             return ATTR_ARGS;
         } else if (k == NAME || (k >= VOID && k <= RETURN)) return ATTR_NAME;
         return k;
+    }
+    if (p->gnu && k == NAME) {
+        const char *s = t->text;
+        if (!strcmp(s,"__asm__") || !strcmp(s,"__asm") || !strcmp(s,"asm")) return GNU_ASM;
+        if (!strcmp(s,"__alignof__") || !strcmp(s,"__alignof")) return GNU_ALIGNOF;
+        if (!strcmp(s,"__int128")) return INT128;
+        if (gnu_attribute_word(t) &&
+            kind(p,p->cur) == '(' && kind(p,p->cur->next) == '(') {
+            p->cur = p->cur->next->next;
+            p->attr_depth = -2;
+            return GNU_ATTR;
+        }
+        static const char *const words[] = {
+            "typeof","inline","restrict","const","signed","volatile",NULL
+        };
+        for (int i = 0; words[i] && !strncmp(s,"__",2); ++i) {
+            size_t len = strlen(words[i]);
+            if (!strncmp(s+2,words[i],len) && (!s[len+2] || !strcmp(s+2+len,"__"))) {
+                t->text = words[i];
+                k = kind(p,t);
+                break;
+            }
+        }
     }
     if (k == '[' && kind(p,p->cur) == '[') {
         p->cur = p->cur->next;

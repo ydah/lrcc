@@ -1,4 +1,5 @@
 #include "src/ir/ir.h"
+#include <stdlib.h>
 
 enum {
     ENTITY = 1, FUNCTION = 2, TAG = 4, LABEL = 8, FUNCTION_TYPE = 16, FALLTHROUGH = 32,
@@ -55,10 +56,61 @@ static int target(Node *n, Node *parent) {
     return 0;
 }
 
+static bool matches(const char *s, const char *name) {
+    size_t n = strlen(name);
+    return !strcmp(s,name) || (!strncmp(s,"__",2) && !strncmp(s+2,name,n) && !strcmp(s+2+n,"__"));
+}
+
+static Node *gnu_name(Node *g, Node *a) {
+    if (is(g,"gnu_attr")) return a->child;
+    if (is(g,"attr") && is(a->child->next,"id") && matches(a->child->tok->text,"gnu"))
+        return a->child->next;
+    return NULL;
+}
+
+Node *gnu_attribute(Node *n, const char *name) {
+    for (Node *g = n->attrs; g; g = g->next) {
+        if (!is(g,"attr") && !is(g,"gnu_attr")) continue;
+        for (Node *a = g->child; a; a = a->next) {
+            Node *id = gnu_name(g,a);
+            if (id && matches(id->tok->text,name)) return id;
+        }
+    }
+    return NULL;
+}
+
+int gnu_alignment(Parser *p, Node *n) {
+    if (!p->gnu) return 0;
+    Node *id = gnu_attribute(n,"aligned");
+    if (!id) return 0;
+    if (!id->next) return 16;
+    Token *arg = id->next->tok->next;
+    char *end;
+    long value = strtol(arg->text,&end,0);
+    if (*end || !arg->next || strcmp(arg->next->text,")") || value < 1 || value > 16 || (value & (value-1))) {
+        error_at(p,id->tok,"expected power-of-two alignment up to 16");
+        return 0;
+    }
+    return (int)value;
+}
+
 static void validate(Parser *p, Node *groups, int context) {
     for (Node *g = groups; g; g = g->next) {
-        if (!is(g, "attr")) continue;
+        if (!is(g, "attr") && !is(g,"gnu_attr")) continue;
         for (Node *a = g->child; a; a = a->next) {
+            Node *gnu = p->gnu ? gnu_name(g,a) : NULL;
+            if (gnu) {
+                const char *name = gnu->tok->text;
+                static const char *const known[] = {
+                    "aligned", "packed", "mode", "unused", "noreturn", "fallthrough", "noinline",
+                    "always_inline", "const", "deprecated", "format", "malloc", "nonnull",
+                    "nothrow", "pure", "warn_unused_result", "leaf", "artificial", NULL
+                };
+                int i = 0;
+                while (known[i] && !matches(name,known[i])) i++;
+                if (!known[i]) warning_at(p,gnu->tok,"ignored GNU attribute '%s'", name);
+                continue;
+            }
             Node *id = a->child, *args = id->next;
             if (is(args, "id")) continue;
             const char *name = id->tok->text;

@@ -14,4 +14,11 @@ sqlite:
   test: tests/projects/sqlite.sql
   expected: tests/projects/sqlite.txt
   coverage: smoke
-  gnu_extensions: [file_scope_semicolon]
+  gnu_extensions:
+    - file_scope_semicolon
+    - attribute
+    - alternate_keyword_spellings
+    - asm_symbol_name
+    - zero_length_array_member
+    - builtin_nanf
+    - builtin_inff

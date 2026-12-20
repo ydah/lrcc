@@ -56,6 +56,8 @@ static int load(Function *f, Type *t, int addr, Member *field) {
 }
 
 static int expr(Function *, Node *);
+static void stmt(Function *, Node *);
+static void restore_stack(Function *, VMScope *);
 
 static int wide(Function *f, int op, Type *t, Type *from, int a, int b) {
     Inst *i = emit(f, "wide", t, a, b);
@@ -291,7 +293,7 @@ static int address(Function *f, Node *n) {
         if (obj->type->bound) return obj->slot;
         if (obj->slot) return variable(f, obj->slot, obj->volatile_access ? NULL : obj->type);
         Inst *i = emit(f, obj->tls ? "tls" : obj->local ? "symbol" : "global", &long_type, 0, 0);
-        i->name = obj->symbol ? obj->symbol : obj->name;
+        i->name = symbol(obj);
         return i->dest;
     }
     if (is(n, ".") || is(n, "->")) {
@@ -328,6 +330,17 @@ static int conditional(Function *f, Node *n) {
 static int expr(Function *f, Node *n) {
     Node *a = n->child, *b = a ? a->next : NULL;
     Type *t = type(n);
+    if (is(n, "stmt_expr")) {
+        VMScope *outer = f->scope;
+        int result = 0;
+        for (Node *s = a->child; s; s = s->next) {
+            if (!s->next && is(s, "expr")) result = expr(f,s->child);
+            else stmt(f,s);
+        }
+        restore_stack(f,outer);
+        f->scope = outer;
+        return result;
+    }
     if (t->kind == FUNC_T && (is(n, "id") || is(n, "deref"))) return address(f, n);
     if (sem(n)->lvalue) {
         int addr = address(f, n);
@@ -379,7 +392,7 @@ static int expr(Function *f, Node *n) {
         }
         Inst *i = emit(f, "call", t, callee, 0);
         if (indirect(t)) i->result_slot = temporary(f, t);
-        if (!callee) i->name = sem(a)->obj->name;
+        if (!callee) i->name = symbol(sem(a)->obj);
         i->imm = count;
         i->args = args;
         i->arg_types = types;
@@ -485,6 +498,19 @@ static void stmt(Function *f, Node *n) {
         for (; a; a = a->next) stmt(f, a);
         restore_stack(f, outer);
         f->scope = outer;
+    } else if (is(n, "asm")) {
+        int count = 0;
+        for (Node *g = b; g && !is(g,"clobbers"); g = g->next)
+            for (Node *o = g->child; o; o = o->next) count++;
+        int *args = alloc_mem(&f->p->function,(count+1) * sizeof(int));
+        int k = 0;
+        for (Node *g = b; g && !is(g,"clobbers"); g = g->next)
+            for (Node *o = g->child; o; o = o->next)
+                args[k++] = sem(o)->lvalue ? address(f,o->child) : expr(f,o->child);
+        Inst *i = emit(f,"asm",NULL,0,0);
+        i->assembly = n;
+        i->imm = count;
+        i->args = args;
     } else if (is(n, "decl")) {
         for (Node *init = a->next; init; init = init->next) {
             Node *d = init->child;

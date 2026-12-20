@@ -212,6 +212,7 @@ static void instruction(Function *f, Inst *i, Arguments *params) {
     const char *op = i->op;
     if (i->a) read_operand(f, i->a, "%rax");
     if (i->b) read_operand(f, i->b, "%rcx");
+    if (!strcmp(op, "asm")) { emit_asm(f, i); return; }
     if (!strcmp(op, "const")) {
         if (f->reg && !i->imm) fputs("\txorl %eax, %eax\n", out);
         else if (f->reg && (uint64_t)i->imm <= UINT32_MAX)
@@ -264,15 +265,15 @@ static void instruction(Function *f, Inst *i, Arguments *params) {
         fprintf(out, "\tleaq -%d(%%rbp), %%rax\n", (int)i->imm * 8);
     } else if (!strcmp(op, "tls")) {
         if (f->p->darwin)
-            fprintf(out, "\tmovq _%s@TLVP(%%rip), %%rdi\n\tcallq *(%%rdi)\n", i->name);
+            fprintf(out, "\tmovq %s%s@TLVP(%%rip), %%rdi\n\tcallq *(%%rdi)\n", prefix(f->p, i->name), raw_name(i->name));
         else
             // The linker can relax this 16-byte general dynamic sequence to local exec.
             fprintf(out, "\tdata16 leaq %s@TLSGD(%%rip), %%rdi\n"
                          "\t.value 0x6666\n\trex64\n\tcall __tls_get_addr@PLT\n", i->name);
     } else if (!strcmp(op, "global")) {
-        fprintf(out, "\tmovq %s%s@GOTPCREL(%%rip), %%rax\n", f->p->darwin ? "_" : "", i->name);
+        fprintf(out, "\tmovq %s%s@GOTPCREL(%%rip), %%rax\n", prefix(f->p,i->name), raw_name(i->name));
     } else if (!strcmp(op, "symbol")) {
-        fprintf(out, "\tleaq %s%s(%%rip), %%rax\n", f->p->darwin ? "_" : "", i->name);
+        fprintf(out, "\tleaq %s%s(%%rip), %%rax\n", prefix(f->p,i->name), raw_name(i->name));
     } else if (!strcmp(op, "copy_bytes")) {
         fprintf(out, "\tleaq %s%s(%%rip), %%rsi\n", f->p->darwin ? "_" : "", i->name);
         fprintf(out, "\tmovq %%rax, %%rdi\n\tmovl $%d, %%ecx\n\trep movsb\n", (int)i->imm);
@@ -329,11 +330,12 @@ static void instruction(Function *f, Inst *i, Arguments *params) {
 
 void emit_object(Parser *p, Object *o) {
     FILE *out = p->out;
-    const char *prefix = p->darwin ? "_" : "";
+    const char *name = raw_name(symbol(o));
+    const char *start = prefix(p, symbol(o));
     if (o->tls && p->darwin) {
         fputs("\t.section __DATA,__thread_vars,thread_local_variables\n\t.balign 8\n", out);
-        if (!o->local) fprintf(out, "\t.globl _%s\n", o->name);
-        fprintf(out, "_%s:\n\t.quad __tlv_bootstrap, 0, _%s$tlv$init\n", o->name, o->name);
+        if (!o->local) fprintf(out, "\t.globl %s%s\n", start, name);
+        fprintf(out, "%s%s:\n\t.quad __tlv_bootstrap, 0, %s%s$tlv$init\n", start, name, start, name);
         fputs("\t.section __DATA,__thread_data,thread_local_regular\n", out);
     } else if (o->tls)
         fputs(o->defined ? "\t.section .tdata,\"awT\",@progbits\n" :
@@ -344,16 +346,16 @@ void emit_object(Parser *p, Object *o) {
         fputs(p->darwin ? "\t.const\n" : "\t.section .rodata\n", out);
     else fputs(o->defined || p->darwin ? "\t.data\n" : "\t.bss\n", out);
     bool tlv = o->tls && p->darwin;
-    if (!o->local && !tlv) fprintf(out, "\t.globl %s%s\n", prefix, o->name);
-    if (!p->darwin) fprintf(out, "\t.type %s, @object\n", o->name);
+    if (!o->local && !tlv) fprintf(out, "\t.globl %s%s\n", start, name);
+    if (!p->darwin) fprintf(out, "\t.type %s, @object\n", name);
     fprintf(out, "\t.balign %d\n%s%s%s:\n",
-            o->alignment ? o->alignment : o->type->align, prefix, o->name, tlv ? "$tlv$init" : "");
+            o->alignment ? o->alignment : o->type->align, start, name, tlv ? "$tlv$init" : "");
     if (!o->defined) fprintf(out, "\t.zero %d\n", o->type->size);
     else if (o->bytes || o->relocs) {
         Reloc *r = o->relocs;
         for (int k = 0; k < o->type->size;) {
             if (r && r->offset == k) {
-                fprintf(out, "\t.quad %s%s%+" PRId64 "\n", prefix, r->name, r->addend);
+                fprintf(out, "\t.quad %s%s%+" PRId64 "\n", prefix(p,r->name), raw_name(r->name), r->addend);
                 r = r->next;
                 k += 8;
             } else if ((r ? r->offset : o->type->size) - k >= 32) {
@@ -374,16 +376,17 @@ void emit_object(Parser *p, Object *o) {
                                 o->type->size == 2 ? "short" : "byte";
         fprintf(out, "\t.%s %" PRId64 "\n", directive, o->value);
     }
-    if (!p->darwin) fprintf(out, "\t.size %s, .-%s\n", o->name, o->name);
+    if (!p->darwin) fprintf(out, "\t.size %s, .-%s\n", symbol(o), symbol(o));
 }
 
 void emit_x86(Function *f) {
     FILE *out = f->p->out;
-    const char *prefix = f->p->darwin ? "_" : "";
+    const char *start = prefix(f->p,f->name);
+    f->name = raw_name(f->name);
     fputs("\t.text\n", out);
-    if (!f->local) fprintf(out, "\t.globl %s%s\n", prefix, f->name);
+    if (!f->local) fprintf(out, "\t.globl %s%s\n", start, f->name);
     if (!f->p->darwin) fprintf(out, "\t.type %s, @function\n", f->name);
-    fprintf(out, "%s%s:\n", prefix, f->name);
+    fprintf(out, "%s%s:\n", start, f->name);
     fputs("\tpushq %rbp\n\tmovq %rsp, %rbp\n", out);
     int frame = frame_size(f);
     fprintf(out, "\tsubq $%d, %%rsp\n", frame);

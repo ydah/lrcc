@@ -17,4 +17,37 @@ static inline bool ident_start(unsigned char ch) {
 char *read_input(Parser *p, FILE *fp, Token *where, size_t *length);
 Token *tokenize(Parser *p, const char *file, const char *src);
 
+typedef struct Macro Macro;
+typedef struct PP {
+    Parser *p;
+    Macro *macros[1024];
+    const char **dirs;
+    int count, angle;
+    Token *once;
+    int depth, include_depth, found;
+    const char *path;
+} PP;
+
+static inline void *reserve(PP *pp, size_t size) {
+    return alloc_mem(&pp->p->unit, size);
+}
+static inline Token *copy(PP *pp, Token *t) {
+    Token *r = reserve(pp, sizeof *r);
+    *r = *t;
+    r->next = NULL;
+    return r;
+}
+static inline bool ident(Token *t) {
+    return t && (ident_start(*t->text) || *t->text == '\\');
+}
+Token *expand(PP *pp, Token *t);
+Token *number(PP *pp, Token *at, long value);
+void define(PP *pp, Token *name);
+void undefine(PP *pp, Token *name);
+bool defined(PP *pp, Token *name);
+void init_macros(PP *pp);
+
+#include <stdint.h>
+uintmax_t pp_evaluate(PP *pp, Token *cmd, Token *t);
+int probe(PP *pp, Token *op, Token *arg);
 #endif

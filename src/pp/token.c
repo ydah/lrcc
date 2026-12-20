@@ -115,6 +115,7 @@ Token *tokenize(Parser *p, const char *file, const char *src) {
     row = 0;
     Token head = {0}, *tail = &head;
     bool bol = true, space = false;
+    Token *previous = &head;
     for (const char *s = buf; *s;) {
         if (isspace((unsigned char)*s)) {
             if (*s == '\n') bol = true;
@@ -139,8 +140,16 @@ Token *tokenize(Parser *p, const char *file, const char *src) {
             space = true;
             continue;
         }
-        const char *end = end_token(p, &t, s);
+        bool header = *s == '<' && ((previous->bol && is(previous, "#") &&
+            (is(tail, "include") || is(tail, "include_next") || is(tail, "embed"))) ||
+            (is(tail, "(") && (is(previous, "__has_include") ||
+             is(previous, "__has_include_next") || is(previous, "__has_embed"))));
+        const char *end = header ? s + strcspn(s, ">\n") : end_token(p, &t, s);
+        if (header && *end == '>') ++end;
         t.text = intern(p, s, end - s);
+        if (is(&t, "%:")) t.text = "#";
+        if (is(&t, "%:%:")) t.text = "##";
+        previous = tail;
         tail = tail->next = alloc_mem(&p->unit, sizeof t);
         *tail = t;
         s = end;
@@ -149,15 +158,36 @@ Token *tokenize(Parser *p, const char *file, const char *src) {
     return head.next;
 }
 
+static bool needs_space(Token *a, Token *b) {
+    const char *left = a->text, *right = b->text;
+    size_t n = strlen(left);
+    if (!n || !*right) return false;
+    unsigned char x = left[n - 1], y = *right;
+    if (ident_start(x) || isdigit(x)) {
+        if (ident_start(y) || isdigit(y) || y == '\\') return true;
+        if (isdigit((unsigned char)*left) && (y == '.' || (strchr("eEpP", x) && strchr("+-", y)))) return true;
+        if ((y == '\'' || y == '"') && (is(a, "u") || is(a, "u8") || is(a, "L") || is(a, "U"))) return true;
+    }
+    if (x == '.' && (y == '.' || isdigit(y))) return true;
+    if (x == '/' && (y == '/' || y == '*')) return true;
+    if (n > 3 || !ispunct(x) || !ispunct(y)) return false;
+    char pair[5] = {0};
+    memcpy(pair, left, n);
+    pair[n] = y;
+    return punct_len(pair) > (int)n;
+}
+
 void print_tokens(FILE *out, Token *t, bool no_markers) {
     const char *file = NULL;
     int line = 0;
+    Token *prev = NULL;
     for (; t; t = t->next) {
         bool changed = !file || strcmp(file, t->file);
         if (file && (t->bol || changed)) fputc('\n', out);
         if (!no_markers && (changed || (t->bol && t->line != line + 1)))
             fprintf(out, "# %d \"%s\"\n", t->line, t->file);
-        if (file && !changed && t->space && !t->bol) fputc(' ', out);
+        if (prev && !changed && !t->bol && (t->space || needs_space(prev, t))) fputc(' ', out);
+        prev = t;
         fputs(t->text, out);
         file = t->file;
         line = t->line;

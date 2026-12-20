@@ -138,11 +138,11 @@ The compiler defers decisions that require the entire translation unit until the
 
 ### 4.1 Build conventions
 
-Pin Lrama to 0.8.0 (released in March 2026) in the Gemfile. The Lrama gem requires Ruby 2.5 or newer, but the documentation assumes Ruby 3.1 or newer, so use Ruby 3.1 or newer for development. We built the prototype with Ruby 3.3.6.
+The prototype used the Lrama 0.8.0 release. The compiler pins a Git revision from Lrama’s master branch in Gemfile.lock for string aliases and separate parser entry points. The Lrama gem requires Ruby 2.5 or newer, but the documentation assumes Ruby 3.1 or newer, so use Ruby 3.1 or newer for development. We built the prototype with Ruby 3.3.6.
 
 Follow these conventions when building the parser.
 
-- Generate three files in build/gen/ — parser.c, parser.h, and parser.output (the state report). Keep generated files out of the repository. Include them in release tarballs so users can build without Ruby.
+- Generate parser.c, parser.h, and parser.output for C and expr.c and expr.output for preprocessing expressions in build/gen/. Keep generated files out of the repository. Include them in release tarballs so users can build without Ruby.
 - The generated parser.c uses the exact path passed to `--header` in its `#include`. Run Lrama from the repository root and compile parser.c with `-I.`. In the prototype, gcc 13 with `-std=c17 -pedantic -Wall -Wextra` issued a single warning about an unused parameter. Apply `-Wno-unused-parameter` only to parser.c.
 - Put `%expect 0` in the grammar file and always pass `-W` to Lrama. With `-W`, Lrama warns about empty rules that lack `%empty`, so mark every empty rule with `%empty`.
 - Put `.DELETE_ON_ERROR:` in the Makefile. Lrama writes its output files even when it finds conflicts and exits with status 1. Without this directive, a broken parser.c would remain for the next make invocation to use.
@@ -161,7 +161,7 @@ We checked the Lrama behavior this design relies on against the 0.8.0 source and
 | `%code` | Lrama accepts `%code requires` and `%code provides`. Unqualified `%code { }` causes a syntax error, as does placing `%{ %}` anywhere except the start of the declarations section | Put implementation #include directives in the opening `%{ %}` |
 | Conflict checks | With `%expect N`, Lrama exits with status 1 if the shift/reduce conflict count differs from N or if there are any reduce/reduce conflicts. Without `%expect`, it exits with status 0 even on conflicts and warns only with `-W` | Always use `%expect 0` and `-W` |
 | Investigating conflicts | The `-r states,solved` report lists conflicting tokens and the states where their lookaheads originated. `-r counterexamples` triggered an internal error (NoMethodError) on the prototype grammar | Investigate conflicts with the states report |
-| `api.prefix` | Neither the generator nor the templates handle `api.prefix` | Use only one Lrama-generated parser per program. Evaluate `#if` expressions with a handwritten parser (Section 6.1) |
+| `api.prefix` | Neither the generator nor the templates handle `api.prefix` | The pinned Git revision supports a second parser with its own prefix (Section 6.1) |
 | IELR(1) | `%define lr.type ielr` enables experimental support. The prototype grammar produced the same 774 states as LALR(1) | Use LALR(1). Reserve IELR(1) for conflicts specific to LALR |
 | Error repair | With `-e`, Lrama uses part of the method of Corchuelo et al. to insert tokens and continue parsing. `%error-token` supplies values for inserted tokens | Section 8.7 |
 | Syntax diagrams | `--diagram` generates HTML syntax diagrams. It requires the railroad_diagrams gem | Use diagrams to document the grammar |
@@ -227,7 +227,9 @@ The handwritten preprocessor has two layers. The lower layer extracts preprocess
 
 Each preprocessing token stores its kind, interned spelling, location, whether whitespace precedes it, and whether it starts a line. It also carries a hide set for macro expansion (Section 6.2).
 
-A handwritten precedence parser (Pratt parser) evaluates `#if` and `#elif` expressions because a program can contain only one Lrama parser (Section 4.2). It computes values using intmax_t and uintmax_t and handles `defined`, `__has_include`, `__has_embed`, `__has_c_attribute`, and `__has_builtin`. C23 makes `true` and `false` keywords and treats them as 1 and 0 respectively in `#if`. We confirmed that GCC 13 with `-std=c2x` also evaluates `#if true` as true and `#if false` as false. Replace all other identifiers with 0.
+Lrama generates a second parser from `src/pp/expr.y` for `#if`, `#elif`, and `#embed` arguments. The directive `%define api.prefix {pp_}` gives it the entry point `pp_parse`. Named terminals let it use `api.token.raw`. Inlining the binary operators exposes their precedence to Lrama. Typed midrule actions save and restore the evaluation flag for `&&`, `||`, and `?:`. The parser checks the syntax of both branches and uses both types for `?:`, even when it suppresses arithmetic diagnostics in a skipped branch.
+
+The preprocessor expands macros before invoking the expression parser. It computes values using intmax_t and uintmax_t and handles `defined`, `__has_include`, `__has_embed`, `__has_c_attribute`, and `__has_builtin`. C23 makes `true` and `false` keywords and treats them as 1 and 0 respectively in `#if`. We confirmed that GCC 13 with `-std=c2x` also evaluates `#if true` as true and `#if false` as false. Replace all other identifiers with 0.
 
 ### 6.2 Macro expansion
 

@@ -11,7 +11,7 @@ Dir.mktmpdir do |dir|
   FileUtils.mkdir_p("#{root}/docs")
   FileUtils.cp(%w[docs/design.md docs/procedure.md docs/impl-defined.md], "#{root}/docs")
   FileUtils.cp_r(Dir["tests/*"] - ["tests/external"], "#{root}/tests")
-  %w[parser.c parser.h parser.output].each do |file|
+  %w[parser.c parser.h parser.output expr.c expr.output].each do |file|
     FileUtils.cp("build/gen/#{file}", "#{root}/build/gen")
   end
   system({"COPYFILE_DISABLE" => "1"}, "tar", "--no-xattrs", "-czf", archive, "-C", dir, "lrcc", exception: true)

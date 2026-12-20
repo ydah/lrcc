@@ -273,7 +273,7 @@ If you are new to Lrama, build a small calculator before working on the actual g
    ```
 5. Restore the deleted line.
 
-Lrama 0.8.0 differs from Bison in several ways.
+The RubyGems release of Lrama 0.8.0 differs from Bison in several ways. The Git revision in Gemfile.lock supports both string aliases in rules and `api.prefix`. See [the preprocessing expression grammar](../src/pp/expr.y) for both features.
 
 | Task | How to do it in Lrama 0.8.0 |
 |---|---|

@@ -7,25 +7,31 @@ TARGET_ARCH := $(if $(filter Darwin,$(shell uname -s)),-arch x86_64)
 WARN := $(TARGET_ARCH) -std=c17 -pedantic -Wall -Wextra
 CPPFLAGS += -I. -I$(GEN)
 SRC := $(wildcard src/*/*.c src/target/*/*.c)
-OBJ := $(SRC:%.c=$(BUILD)/%.o) $(GEN)/parser.o
+OBJ := $(SRC:%.c=$(BUILD)/%.o) $(GEN)/parser.o $(GEN)/expr.o
 
 .DELETE_ON_ERROR:
 .PHONY: all parser test clean
 all: $(BUILD)/lrcc
 
-parser: $(GEN)/parser.c $(GEN)/parser.h $(GEN)/parser.output
+parser: $(GEN)/parser.c $(GEN)/parser.h $(GEN)/parser.output $(GEN)/expr.c $(GEN)/expr.output
 
-$(GEN)/parser.c: src/parse/c23.y Gemfile Gemfile.lock
+$(GEN)/parser.c: src/parse/c23.y
+$(GEN)/parser.c: HEADER = --header=$(GEN)/parser.h
+$(GEN)/expr.c: src/pp/expr.y
+$(GEN)/parser.c $(GEN)/expr.c: Gemfile Gemfile.lock
 	@mkdir -p $(@D)
-	LANG=C.UTF-8 $(LRAMA) -W --header=$(GEN)/parser.h -o $@ \
-	    -r states,solved --report-file=$(GEN)/parser.output $<
+	LANG=C.UTF-8 $(LRAMA) -W $(HEADER) -o $@ \
+	    -r states,solved,lookaheads,rules,terms --report-file=$(@:.c=.output) $(filter %.y,$^)
 
 $(GEN)/parser.h $(GEN)/parser.output: $(GEN)/parser.c
-	@test -f $@ || $(MAKE) -B $(GEN)/parser.c
+$(GEN)/expr.output: $(GEN)/expr.c
+$(GEN)/parser.h $(GEN)/parser.output $(GEN)/expr.output:
+	@test -f $@ || $(MAKE) -B $<
 
 $(OBJ): Makefile
 
-$(GEN)/parser.o: $(GEN)/parser.c $(GEN)/parser.h
+$(GEN)/parser.o: $(GEN)/parser.h
+$(GEN)/%.o: $(GEN)/%.c
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARN) -Wno-unused-parameter -MMD -MP -c -o $@ $<
 
 $(filter $(BUILD)/src/parse/%,$(OBJ)): $(GEN)/parser.h

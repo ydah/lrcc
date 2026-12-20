@@ -4,7 +4,7 @@ require "rbconfig"
 
 build = ARGV.fetch(0, "build")
 darwin = RUBY_PLATFORM.include?("darwin")
-sources = Dir["src/*/*.c", "src/target/*/*.c"].sort << "#{build}/gen/parser.c"
+sources = Dir["src/*/*.c", "src/target/*/*.c"].sort + %W[#{build}/gen/parser.c #{build}/gen/expr.c]
 flags = %W[-I. -I#{build}/gen -DNDEBUG]
 host = ["cc"]
 if darwin

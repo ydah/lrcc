@@ -1,4 +1,5 @@
-#include "pp.h"
+%{
+#include "src/pp/pp.h"
 #include <errno.h>
 #include <inttypes.h>
 #include <limits.h>
@@ -13,20 +14,13 @@ typedef struct {
 typedef struct {
     PP *pp;
     Token *cmd, *t;
-    int depth;
+    bool eval;
+    uintmax_t result;
 } Expr;
 
-static int precedence(Token *op) {
-    if (!op) return 0;
-    static const char *const ops[][5] = {
-        {NULL}, {"?"}, {"||"}, {"&&"}, {"|"}, {"^"}, {"&"}, {"==", "!="},
-        {"<", ">", "<=", ">="}, {"<<", ">>"}, {"+", "-"}, {"*", "/", "%"}
-    };
-    for (size_t i = 1; i < sizeof ops / sizeof *ops; ++i)
-        for (int j = 0; ops[i][j]; ++j)
-            if (is(op, ops[i][j])) return (int)i;
-    return 0;
-}
+typedef Token *PP_LTYPE;
+#define PP_LTYPE_IS_DECLARED 1
+#define YYLLOC_DEFAULT(cur, rhs, n) ((cur) = YYRHSLOC(rhs, (n) ? 1 : 0))
 
 static uintmax_t character(Expr *e, Token *t, const char *s) {
     uintmax_t value = (unsigned char)*s++;
@@ -78,12 +72,10 @@ static Value constant(Expr *e, Token *t) {
     return (Value){ bits, bits > INTMAX_MAX || strpbrk(end, "uU") };
 }
 
-static Value binary(Expr *e, Token *op, Value a, Value b, bool eval) {
+static Value binary(Expr *e, Token *op, Value a, Value b) {
     bool uns = a.uns || b.uns;
     uintmax_t x = a.bits, y = b.bits, n = 0;
     intmax_t sx = (intmax_t)x, sy = (intmax_t)y;
-    if (is(op, "&&")) return (Value){ .bits = x && y };
-    if (is(op, "||")) return (Value){ .bits = x || y };
     if (is(op, "==")) return (Value){ .bits = x == y };
     if (is(op, "!=")) return (Value){ .bits = x != y };
     if (is(op, "<")) return (Value){ .bits = uns ? x < y : sx < sy };
@@ -99,58 +91,99 @@ static Value binary(Expr *e, Token *op, Value a, Value b, bool eval) {
     else if (is(op, "<<") || is(op, ">>")) {
         uns = a.uns;
         if (y >= sizeof x * CHAR_BIT) {
-            if (eval) error_at(e->pp->p, op, "invalid shift count");
+            if (e->eval) error_at(e->pp->p, op, "invalid shift count");
         } else if (is(op, "<<")) n = x << y;
         else n = uns ? x >> y : (uintmax_t)(sx >> y);
     } else if (!y) {
-        if (eval) error_at(e->pp->p, op, "division by zero");
+        if (e->eval) error_at(e->pp->p, op, "division by zero");
     } else if (!uns && sx == INTMAX_MIN && sy == -1) {
-        if (eval) error_at(e->pp->p, op, "division overflow");
+        if (e->eval) error_at(e->pp->p, op, "division overflow");
     } else if (is(op, "/")) n = uns ? x / y : (uintmax_t)(sx / sy);
     else n = uns ? x % y : (uintmax_t)(sx % sy);
     return (Value){ n, uns };
 }
 
-static Value parse(Expr *e, int min, bool eval) {
+%}
+
+%define api.prefix {pp_}
+%define api.token.raw
+%expect 0
+%locations
+%parse-param {Expr *e}
+%lex-param {Expr *e}
+%code provides {
+static int pp_lex(PP_STYPE *, PP_LTYPE *, Expr *);
+static void pp_error(PP_LTYPE *, Expr *, const char *);
+}
+%union {
+    Value value;
+    bool eval;
+}
+%token <value> CONSTANT "integer constant"
+%token LPAREN "(" RPAREN ")" QUESTION "?" COLON ":"
+%token OR "||" AND "&&" BOR "|" XOR "^" BAND "&" EQ "==" NE "!="
+%token LT "<" GT ">" LE "<=" GE ">=" SHL "<<" SHR ">>"
+%token PLUS "+" MINUS "-" MUL "*" DIV "/" MOD "%" NOT "!" INV "~"
+%nterm <value> expr
+%right "?" ":"
+%left "||"
+%left "&&"
+%left "|"
+%left "^"
+%left "&"
+%left "==" "!="
+%left "<" ">" "<=" ">="
+%left "<<" ">>"
+%left "+" "-"
+%left "*" "/" "%"
+%precedence UNARY
+
+/* Inline the operators so each production inherits its own precedence. */
+%rule %inline op: "|" | "^" | "&" | "==" | "!=" | "<" | ">" | "<=" | ">="
+                | "<<" | ">>" | "+" | "-" | "*" | "/" | "%" ;
+%%
+condition: expr { e->result = $expr.bits; } ;
+expr: CONSTANT
+    | "(" expr ")" { $$ = $2; }
+    | "+" expr %prec UNARY { $$ = $2; }
+    | "-" expr %prec UNARY { $$ = $2; $$.bits = -$$.bits; }
+    | "~" expr %prec UNARY { $$ = $2; $$.bits = ~$$.bits; }
+    | "!" expr %prec UNARY { $$ = (Value){ .bits = !$2.bits }; }
+    | expr[a] op expr[b] { $$ = binary(e, @op, $a, $b); }
+    /* Skipped operands still contribute their type and must parse successfully. */
+    | expr[a] "&&" { $$ = e->eval; e->eval = e->eval && $a.bits; }[outer]<eval>
+      expr[b] { e->eval = $outer; $$ = (Value){ .bits = $a.bits && $b.bits }; }
+    | expr[a] "||" { $$ = e->eval; e->eval = e->eval && !$a.bits; }[outer]<eval>
+      expr[b] { e->eval = $outer; $$ = (Value){ .bits = $a.bits || $b.bits }; }
+    | expr[test] "?" { $$ = e->eval; e->eval = e->eval && $test.bits; }[outer]<eval>
+      expr[yes] ":" { e->eval = $outer && !$test.bits; }
+      expr[no] {
+          e->eval = $outer;
+          $$ = (Value){ $test.bits ? $yes.bits : $no.bits, $yes.uns || $no.uns };
+      }
+    ;
+%%
+
+static int pp_lex(PP_STYPE *value, PP_LTYPE *loc, Expr *e) {
     Token *t = e->t;
-    if (!t || e->depth >= 512) {
-        error_at(e->pp->p, e->cmd, t ? "expression nested too deeply" : "missing operand");
-        return (Value){0};
-    }
-    ++e->depth;
+    *loc = t ? t : e->cmd;
+    if (!t) return PP_EOF;
     e->t = t->next;
-    Value a;
-    if (is(t, "(")) {
-        a = parse(e, 1, eval);
-        if (is(e->t, ")")) e->t = e->t->next;
-        else error_at(e->pp->p, t, "unmatched '('");
-    } else if (is(t, "!") || is(t, "~") || is(t, "+") || is(t, "-")) {
-        a = parse(e, 12, eval);
-        if (is(t, "!")) a = (Value){ .bits = !a.bits };
-        if (is(t, "~")) a.bits = ~a.bits;
-        if (is(t, "-")) a.bits = -a.bits;
-    } else a = constant(e, t);
-    int prec;
-    while (!e->pp->p->errors && (prec = precedence(e->t)) >= min) {
-        Token *op = e->t;
-        e->t = op->next;
-        if (is(op, "?")) {
-            Value b = parse(e, 1, eval && a.bits);
-            if (!is(e->t, ":")) {
-                error_at(e->pp->p, op, "expected ':'");
-                break;
-            }
-            e->t = e->t->next;
-            Value c = parse(e, 1, eval && !a.bits);
-            a = (Value){ a.bits ? b.bits : c.bits, b.uns || c.uns };
-        } else {
-            bool skip = (is(op, "||") && a.bits) || (is(op, "&&") && !a.bits);
-            Value b = parse(e, prec + 1, eval && !skip);
-            a = binary(e, op, a, b, eval);
-        }
-    }
-    --e->depth;
-    return a;
+    static const struct { const char *text; int kind; } ops[] = {
+        {"(", LPAREN}, {")", RPAREN}, {"?", QUESTION}, {":", COLON},
+        {"||", OR}, {"&&", AND}, {"|", BOR}, {"^", XOR}, {"&", BAND},
+        {"==", EQ}, {"!=", NE}, {"<", LT}, {">", GT}, {"<=", LE}, {">=", GE},
+        {"<<", SHL}, {">>", SHR}, {"+", PLUS}, {"-", MINUS}, {"*", MUL},
+        {"/", DIV}, {"%", MOD}, {"!", NOT}, {"~", INV}
+    };
+    for (size_t i = 0; i < sizeof ops / sizeof *ops; ++i)
+        if (is(t, ops[i].text)) return ops[i].kind;
+    value->value = constant(e, t);
+    return CONSTANT;
+}
+
+static void pp_error(PP_LTYPE *loc, Expr *e, const char *msg) {
+    error_at(e->pp->p, *loc, "preprocessing expression: %s", msg);
 }
 
 static long test_feature(PP *pp, Token *op, Token *arg) {
@@ -218,8 +251,6 @@ uintmax_t pp_evaluate(PP *pp, Token *cmd, Token *t) {
         *slot = number(pp, op, test_feature(pp, op, op->next->next));
         (*slot)->next = next;
     }
-    Expr expr = { pp, cmd, t, 0 };
-    Value value = parse(&expr, 1, true);
-    if (expr.t) error_at(pp->p, expr.t, "unexpected preprocessing token");
-    return value.bits;
+    Expr expr = { .pp = pp, .cmd = cmd, .t = t, .eval = true };
+    return pp_parse(&expr) ? 0 : expr.result;
 }

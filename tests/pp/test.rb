@@ -84,6 +84,22 @@ Dir.mktmpdir do |dir|
   pp.call("#if 1\n", bad: /unterminated/)
   pp.call("#elifndef X", bad: /without/)
   pp.call("#if 1/0\n#endif", bad: /zero/)
+  check.call("ok", <<~C)
+    #if 2 + 3 * 4 == 14 && (1 << 2 + 1) == 8 && 12 / 3 / 2 == 2 && 5 % 3 == 2
+    #if (7 ^ 3 & 1 | 8) == 14 && ~0U >> 63 == 1 && -2 >> 1U == -1
+    #if (1 ? -1 : 0U) > 0 && (0 ? 1 : 0 ? 2 : 3) == 3
+    #if 0 && (1 ? 1/0 : 2) || (1 || (0 && 1/0) || 1/0) && (0 ? 1 << 64 : 1)
+    ok
+    #endif
+    #endif
+    #endif
+    #endif
+  C
+  pp.call("#if (1 || 1/0) && 2/0\n#endif", bad: /:1:20: error: division by zero/)
+  pp.call("#if 0 ? 1 : 2 << 64\n#endif", bad: /invalid shift count/)
+  pp.call("#if 1 || (2 + )\n#endif", bad: /:1:15: error: .*syntax error/)
+  pp.call("#if 1 ? 2\n#endif", bad: /syntax error, unexpected end of file/)
+  check.call("deep", "#if #{'(' * 600}1#{')' * 600}\ndeep\n#endif")
   pp.call("#error not here", bad: /not here/)
 
   File.write(File.join(dir, "once.h"), "#pragma once\n#define ANSWER 42\nonce\n")

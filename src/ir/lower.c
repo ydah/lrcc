@@ -609,12 +609,14 @@ void lower(Function *f, Node *params, Node *body) {
         if (d && sem(d)) evaluate_bounds(f, type(d));
     }
     if (is(params, "old_params")) {
-        for (Node *param = params->child; param; param = param->next) {
+        index = 0;
+        for (Node *param = params->child; param; param = param->next, index++) {
             Object *o = sem(param->child->next)->obj;
-            if (o->type->kind == FLOAT_T && o->type->size == 4) {
-                int addr = local(f, o->slot);
-                int v = load(f, &double_type, addr, NULL);
-                store(f, o->type, addr, convert(f, v, &double_type, o->type), NULL);
+            Type *incoming = f->params[index];
+            if (incoming != o->type) {
+                int addr = variable(f, o->slot, o->volatile_access ? NULL : o->type);
+                int v = load(f, incoming, addr, NULL);
+                store(f, o->type, addr, convert(f, v, incoming, o->type), NULL);
             }
         }
     }

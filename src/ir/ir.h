@@ -51,7 +51,7 @@ typedef struct Object {
     const char *name, *symbol;
     Type *type;
     int depth, slot;
-    bool tag, alias, defined, local, readonly, tentative, constant, enumerator;
+    bool tag, fixed_base, alias, defined, local, readonly, tentative, constant, enumerator;
     int64_t value;
     unsigned char *bytes;
     Reloc *relocs;

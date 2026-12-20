@@ -30,3 +30,4 @@ outer:
         ;
     }
 }
+typedef int Row[n]; // expected-error {{variably modified type at file scope}}

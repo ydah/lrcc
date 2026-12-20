@@ -17,3 +17,5 @@ void bad(_Atomic int *p, int *expected) {
     __atomic_thread_fence(6); // expected-error {{invalid memory order}}
     __atomic_store_n(p, (void)1, 5); // expected-error {{invalid atomic value}}
 }
+typedef int Array[3];
+_Atomic Array x; // expected-error {{invalid atomic type}}

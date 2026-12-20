@@ -240,6 +240,9 @@
   invalid: tests/sema/overflow.c
 - paragraph: 6.7.1p2
   summary: Declarations without declarators must introduce a tag or enumerators
+  diagnostic: declaration declares nothing
+  valid: tests/run/tag.c
+  invalid: tests/sema/tag.c
 - paragraph: 6.7.1p4
   summary: Redeclarations of names without linkage
   diagnostic: redefinition
@@ -277,6 +280,9 @@
   invalid: tests/sema/bitint.c
 - paragraph: 6.7.3.2p2
   summary: Member declarations need declarators except for anonymous records
+  diagnostic: member declaration requires a declarator
+  valid: tests/run/anonymous_member.c
+  invalid: tests/sema/tag.c
 - paragraph: 6.7.3.2p3
   summary: Complete member types and flexible array placement
   diagnostic: invalid member
@@ -284,10 +290,19 @@
   invalid: tests/sema/layout.c
 - paragraph: 6.7.3.2p4
   summary: Bit-field width and zero-width fields
+  diagnostic: invalid bit-field width
+  valid: tests/run/bitfields.c
+  invalid: tests/sema/bitfields.c
 - paragraph: 6.7.3.2p5
   summary: Permitted bit-field types
+  diagnostic: invalid bit-field type
+  valid: tests/run/bitfields.c
+  invalid: tests/sema/bitfields.c
 - paragraph: 6.7.3.2p6
   summary: Attributes require a record definition
+  diagnostic: attribute requires a record definition
+  valid: tests/run/tag.c
+  invalid: tests/sema/tag.c
 - paragraph: 6.7.3.3p3
   summary: Enumerators fit the fixed base type
   diagnostic: enumerator out of range
@@ -305,6 +320,9 @@
   invalid: tests/sema/declarations.c
 - paragraph: 6.7.3.3p6
   summary: Permitted forms of enum declarations with fixed base
+  diagnostic: syntax error
+  valid: tests/run/enum.c
+  invalid: tests/sema/enum_base.c
 - paragraph: 6.7.3.3p7
   summary: Consistent fixed base on enum redeclaration
   diagnostic: conflicting enum base
@@ -312,24 +330,45 @@
   invalid: tests/sema/enum.c
 - paragraph: 6.7.3.3p8
   summary: Fixed base must accompany the definition whenever specified
+  diagnostic: enum definition requires a fixed base
+  valid: tests/run/enum.c
+  invalid: tests/sema/tag.c
 - paragraph: 6.7.3.4p1
   summary: Consistent tag kind and compatible definitions
+  diagnostic: different kind of tag
+  valid: tests/run/tag.c
+  invalid: tests/sema/tag.c
 - paragraph: 6.7.3.4p2
   summary: Bare enum tags require a complete type
+  diagnostic: incomplete enum
+  valid: tests/run/enum.c
+  invalid: tests/sema/tag.c
 - paragraph: 6.7.3.4p3
   summary: No attributes on bare record tags
+  diagnostic: attribute requires a record definition
+  valid: tests/run/tag.c
+  invalid: tests/sema/tag.c
 - paragraph: 6.7.3.5p2
   summary: Atomic type specifiers require atomic support
 - paragraph: 6.7.3.5p3
   summary: Eligible operand types for atomic specifiers
+  diagnostic: invalid atomic type
+  valid: tests/run/atomic.c
+  invalid: tests/sema/atomic.c
 - paragraph: 6.7.3.6p3
   summary: No typeof applied to bit-fields
+  diagnostic: typeof applied to a bit-field
+  valid: tests/run/tag.c
+  invalid: tests/sema/tag.c
 - paragraph: 6.7.4.1p2
   summary: Eligible pointer or array types for restrict
 - paragraph: 6.7.4.1p3
   summary: Atomic qualifier requires atomic support
 - paragraph: 6.7.4.1p4
   summary: No atomic qualification of functions or arrays
+  diagnostic: invalid atomic type
+  valid: tests/run/atomic.c
+  invalid: tests/sema/atomic.c
 - paragraph: 6.7.5p2
   summary: Function specifiers apply only to declared functions
 - paragraph: 6.7.5p3
@@ -346,8 +385,14 @@
   summary: Combined alignment cannot weaken natural alignment
 - paragraph: 6.7.7.3p1
   summary: Array bounds, element types and parameter qualifiers
+  diagnostic: array size must have integer type
+  valid: tests/run/vla.c
+  invalid: tests/sema/vla.c
 - paragraph: 6.7.7.3p2
   summary: Scope, storage and linkage of variably modified types
+  diagnostic: variable length array requires automatic storage
+  valid: tests/run/vla.c
+  invalid: tests/sema/vla.c
 - paragraph: 6.7.7.4p1
   summary: Functions cannot return arrays or functions
   diagnostic: invalid function return type
@@ -362,6 +407,9 @@
   invalid: tests/sema/declarations.c
 - paragraph: 6.7.9p2
   summary: Variably modified typedefs require block scope
+  diagnostic: variably modified type at file scope
+  valid: tests/run/vla.c
+  invalid: tests/sema/vla.c
 - paragraph: 6.7.10p1
   summary: Inference requires auto
 - paragraph: 6.7.11p3
@@ -371,6 +419,9 @@
   invalid: tests/sema/init.c
 - paragraph: 6.7.11p4
   summary: Complete object or unsized array and permitted empty initializers
+  diagnostic: variable length array requires empty initializer
+  valid: tests/run/vla.c
+  invalid: tests/sema/vla.c
 - paragraph: 6.7.11p5
   summary: Constant initialization for static, thread and constexpr objects
   diagnostic: initializer is not a constant expression
@@ -423,6 +474,9 @@
   invalid: tests/sema/declarations.c
 - paragraph: 6.8.5.2p1
   summary: Scalar if condition
+  diagnostic: expected a scalar condition
+  valid: tests/run/integer.c
+  invalid: tests/sema/conditions.c
 - paragraph: 6.8.5.3p1
   summary: Integer switch condition
   diagnostic: switch requires an integer
@@ -430,6 +484,9 @@
   invalid: tests/sema/declarations.c
 - paragraph: 6.8.5.3p2
   summary: Switch cannot jump into scope of a variably modified type
+  diagnostic: jump into scope of variably modified type
+  valid: tests/run/vla.c
+  invalid: tests/sema/vla.c
 - paragraph: 6.8.5.3p3
   summary: Unique case constants and at most one default
   diagnostic: duplicate case
@@ -437,6 +494,9 @@
   invalid: tests/sema/switch.c
 - paragraph: 6.8.6.1p2
   summary: Scalar loop condition
+  diagnostic: expected a scalar condition
+  valid: tests/run/integer.c
+  invalid: tests/sema/conditions.c
 - paragraph: 6.8.7.2p1
   summary: Defined goto target and no jump into variably modified scope
   diagnostic: undefined label
@@ -480,6 +540,9 @@
   invalid: tests/sema/declarations.c
 - paragraph: 6.9.2p6
   summary: No unspecified VLA size in function definitions
+  diagnostic: "[*] outside function prototype"
+  valid: tests/run/vla.c
+  invalid: tests/sema/vla.c
 - paragraph: 6.10.1p8
   summary: Permitted whitespace in preprocessing directives
   diagnostic: invalid whitespace in directive

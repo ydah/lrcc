@@ -101,8 +101,12 @@ static Type *specifier_type(Function *f, Node *specs) {
         if (is(s, "struct") || is(s, "union")) return record(f, s);
         if (is(s, "enum")) return enumeration(f, s);
         if (is(s, "_BitInt")) return bitint(f, s, required_constant(f, s->child), unsig);
-        if (is(s, "typeof")) return expr(f, s->child);
-        if (is(s, "typeof_unqual")) return unqualified(expr(f, s->child));
+        if (is(s, "typeof") || is(s, "typeof_unqual")) {
+            Type *t = expr(f, s->child);
+            if (sem(s->child)->field)
+                error_at(f->p, s->tok, "typeof applied to a bit-field");
+            return is(s, "typeof") ? t : unqualified(t);
+        }
         if (is(s, "void")) return &void_type;
         if (is(s, "float")) return &float_type;
         if (is(s, "double")) return has(specs, "long") ? &long_double_type : &double_type;
@@ -444,7 +448,7 @@ static Object *find_tag(Function *f, Node *tag) {
     return NULL;
 }
 
-static void bind_tag(Function *f, Node *tag, Type *t) {
+static Object *bind_tag(Function *f, Node *tag, Type *t) {
     Object *binding = alloc_mem(&f->p->unit, sizeof(Object));
     binding->tag = true;
     binding->name = tag->tok->text;
@@ -452,11 +456,19 @@ static void bind_tag(Function *f, Node *tag, Type *t) {
     binding->depth = f->depth;
     binding->next = f->objects;
     f->objects = binding;
+    return binding;
 }
 
 static Type *record(Function *f, Node *n) {
     Node *tag = n->child, *fields = tag->next;
     Object *o = find_tag(f, tag);
+    if (n->attrs && !fields)
+        error_at(f->p, tag->tok, "attribute requires a record definition");
+    if (o && (o->depth == f->depth || !fields) &&
+        (o->type->kind != RECORD_T || o->type->is_union != is(n, "union"))) {
+        error_at(f->p, tag->tok, "different kind of tag");
+        return o->type;
+    }
     if (o && !fields) return o->type;
     Type *r = o && o->depth == f->depth && !o->type->size ? o->type :
               derived(f, NULL, RECORD_T, 0);
@@ -475,7 +487,7 @@ static Type *record(Function *f, Node *n) {
         Type *base = base_type(f, spec);
         bool anonymous = !spec->next;
         if (anonymous && (base->kind != RECORD_T || !is(spec->child->child, "empty"))) {
-            unsupported(f->p, field);
+            error_at(f->p, field->tok, "member declaration requires a declarator");
             continue;
         }
         for (Node *d = anonymous ? spec : spec->next; d; d = d->next) {
@@ -544,7 +556,14 @@ static Type *record(Function *f, Node *n) {
 static Type *enumeration(Function *f, Node *n) {
     Node *tag = n->child, *values = tag->next;
     Object *prior = find_tag(f, tag);
-    if (!values) return prior ? prior->type : &int_type;
+    if (prior && (prior->depth == f->depth || !values) && prior->type->kind == RECORD_T) {
+        error_at(f->p, tag->tok, "different kind of tag");
+        return &int_type;
+    }
+    if (!values) {
+        if (!prior) error_at(f->p, tag->tok, "incomplete enum");
+        return prior ? prior->type : &int_type;
+    }
     bool fixed = is(values, "specs");
     Type *t = fixed ? base_type(f, values) : &int_type;
     if (fixed) {
@@ -585,8 +604,11 @@ static Type *enumeration(Function *f, Node *n) {
         v = (int64_t)((uint64_t)v + 1);
     }
     if (prior && prior->depth == f->depth) {
-        if (!compatible(t, prior->type)) error_at(f->p, tag->tok, "conflicting enum base");
-    } else if (is(tag, "id")) bind_tag(f, tag, t);
+        if (prior->fixed_base != fixed)
+            error_at(f->p, tag->tok, fixed ? "enum was declared without a fixed base" :
+                                             "enum definition requires a fixed base");
+        else if (!compatible(t, prior->type)) error_at(f->p, tag->tok, "conflicting enum base");
+    } else if (is(tag, "id")) bind_tag(f, tag, t)->fixed_base = fixed;
     return t;
 }
 
@@ -1133,6 +1155,12 @@ static const char *static_address(Node *n, bool address_of, uint64_t *addend) {
 static void declaration(Function *f, Node *n) {
     Node *specs = n->child;
     Type *t = base_type(f, specs);
+    if (!specs->next) {
+        Node *s = specs->child;
+        while (s && !is(s, "struct") && !is(s, "union") && !is(s, "enum")) s = s->next;
+        if (!s || (!is(s, "enum") && is(s->child, "empty")))
+            error_at(f->p, specs->tok, "declaration declares nothing");
+    }
     for (Node *init = specs->next; init; init = init->next) {
         Node *d = init->child;
         if (!is(init, "init") || !d) { unsupported(f->p, init); continue; }
@@ -1263,6 +1291,12 @@ static void check_jump(Parser *p, Token *tok, VMScope *from, VMScope *to) {
     if (from != to) error_at(p, tok, "jump into scope of variably modified type");
 }
 
+static void scalar_condition(Function *f, Node *n) {
+    Type *t = value(f, n);
+    if (t->kind == RECORD_T || t->kind == VOID_T)
+        error_at(f->p, n->tok, "expected a scalar condition");
+}
+
 static void check(Function *f, Node *n, bool loop) {
     Parser *p = f->p;
     Node *a = n->child, *b = a ? a->next : NULL;
@@ -1278,7 +1312,7 @@ static void check(Function *f, Node *n, bool loop) {
         } else {
             if (is(a, "decl") || is(a, "expr")) check(f, a, loop);
             else if (!is(a, "empty")) value(f, a);
-            if (!is(b, "empty")) value(f, b);
+            if (!is(b, "empty")) scalar_condition(f, b);
             if (!is(b->next, "empty")) value(f, b->next);
             check(f, b->next->next, true);
         }
@@ -1294,12 +1328,12 @@ static void check(Function *f, Node *n, bool loop) {
     } else if (is(n, "decl")) declaration(f, n);
     else if (is(n, "expr")) { if (a) value(f, a); }
     else if (is(n, "if") || is(n, "while")) {
-        value(f, a);
+        scalar_condition(f, a);
         check(f, b, loop || is(n, "while"));
         if (b->next) check(f, b->next, loop);
     } else if (is(n, "do")) {
         check(f, a, true);
-        value(f, b);
+        scalar_condition(f, b);
     } else if (is(n, "labeled")) {
         check(f, a, loop);
         check(f, b, loop);

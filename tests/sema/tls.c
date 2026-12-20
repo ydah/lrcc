@@ -6,3 +6,8 @@ void f(void) {
 void conflict(void) {
     extern thread_local float value; // expected-error {{conflicting types for 'value'}}
 }
+int literals(int x) {
+    (thread_local int){1}; // expected-error {{thread_local requires static or extern}}
+    (static thread_local int){x}; // expected-error {{initializer is not a constant expression}}
+    return x;
+}

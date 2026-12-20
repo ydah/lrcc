@@ -30,9 +30,10 @@ static bool evaluate(Node *n, Number *out) {
         }
         return true;
     }
-    if (is(n, "number") || (is(n, "id") && sem(n)->obj && sem(n)->obj->constant)) {
-        const void *src = &sem(n)->value;
-        if (indirect(t)) src = is(n, "id") ? (void *)sem(n)->obj->bytes : (void *)sem(n)->limbs;
+    if (is(n, "number") || (sem(n)->obj && sem(n)->obj->constant)) {
+        Object *o = sem(n)->obj;
+        const void *src = o ? &o->value : &sem(n)->value;
+        if (indirect(t)) src = o ? (void *)o->bytes : (void *)sem(n)->limbs;
         if (!src) return false;
         if (t->kind == COMPLEX_T) {
             if (t->size == 8) {

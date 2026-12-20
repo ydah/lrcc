@@ -4,6 +4,7 @@
   phase: P2
   status: implemented
   test: tests/parse/c23/declarations.c
+  additional_tests: [tests/tls/test.rb, tests/sema/tls.c, tests/dialects/test.rb]
 - feature: "Attribute syntax"
   area: Syntax
   phase: P2
@@ -98,6 +99,7 @@
   phase: P7
   status: partial
   test: tests/parse/c23/declarations.c
+  additional_tests: [tests/run/storage-literal.c, tests/sema/tls.c]
 - feature: "Underlying types of enumerations and enumeration constants outside the range of int"
   area: Lexical filter, syntax (P2), semantics
   phase: P7

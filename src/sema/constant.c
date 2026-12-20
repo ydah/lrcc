@@ -145,7 +145,7 @@ static bool wide_expr(Node *n, Type *t, uint64_t *out) {
         memcpy(out, sem(n)->limbs, t->size);
         return true;
     }
-    if (is(n, "id") && sem(n)->obj && sem(n)->obj->constant && sem(n)->obj->bytes) {
+    if (sem(n)->obj && sem(n)->obj->constant && sem(n)->obj->bytes) {
         memcpy(out, sem(n)->obj->bytes, t->size);
         return true;
     }
@@ -244,7 +244,7 @@ bool eval_integer(Node *n, int64_t *v) {
         *v = sem(n)->value;
         return true;
     }
-    if (is(n, "id") && sem(n)->obj && sem(n)->obj->constant) {
+    if (sem(n)->obj && sem(n)->obj->constant) {
         *v = sem(n)->obj->value;
         return true;
     }

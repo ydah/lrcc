@@ -287,7 +287,7 @@ static int initialize_local(Function *f, Node *d, Node *initializer) {
 }
 
 static int address(Function *f, Node *n) {
-    if (is(n, "literal")) return initialize_local(f, n, n->child->next);
+    if (is(n, "literal")) return initialize_local(f, n, n->child->tail);
     if (is(n, "id") || is(n, "string")) {
         Object *obj = sem(n)->obj;
         if (obj->type->bound) return obj->slot;

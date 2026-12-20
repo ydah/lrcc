@@ -26,6 +26,7 @@ static Type *expr(Function *, Node *);
 static void check(Function *, Node *, bool);
 static void initialize(Function *, Type *, Node *, int, Init ***);
 static void reserve(Function *, Object *, Node *);
+static void static_initializer(Function *, Object *, Node *, bool);
 static Type *enumeration(Function *, Node *);
 static Type *record(Function *, Node *);
 static int64_t required_constant(Function *, Node *);
@@ -1062,6 +1063,23 @@ static bool atomic_builtin(Function *f, Node *n) {
     return true;
 }
 
+static const char *private_symbol(Function *f) {
+    Unit *unit = f->p->sema;
+    char name[40];
+    int len = snprintf(name, sizeof name, "L.lrcc.static.%d", ++unit->literal_count);
+    return intern(f->p, name, len);
+}
+
+static void private_object(Function *f, Object *o, Node *d) {
+    Unit *unit = f->p->sema;
+    if (!o->type->size) error_at(f->p, d->tok, "object has incomplete type");
+    Object *data = alloc_mem(&f->p->unit, sizeof *data);
+    *data = *o;
+    data->name = o->symbol;
+    data->next = unit->private_data;
+    unit->private_data = data;
+}
+
 static Type *expr(Function *f, Node *n) {
     if (is(n, "generic")) return generic_selection(f, n);
     Parser *p = f->p;
@@ -1073,26 +1091,37 @@ static Type *expr(Function *f, Node *n) {
         Node *last = a->child ? a->child->tail : NULL;
         s->type = is(last,"expr") ? type(last->child) : &void_type;
     } else if (is(n, "literal")) {
-        if (is(a, "extern") || is(a, "auto")) {
-            error_at(p, a->tok, "invalid storage class for compound literal");
-            return s->type;
+        bool tls = thread_storage(n), local = has(n, "static"), exact = has(n, "constexpr");
+        for (; a && !is(a, "type"); a = a->next) {
+            if (is(a, "extern") || is(a, "auto") || (is(a, "register") && (!f->depth || local || tls)))
+                error_at(p, a->tok, "invalid storage class for compound literal");
         }
-        if (!f->depth || !is(a, "type")) {
-            unsupported(p, n);
-            return s->type;
-        }
+        if (!a) return s->type;
+        if (tls && f->depth && !local)
+            error_at(p, n->tok, "thread_local requires static or extern");
+        if (tls && exact) error_at(p, n->tok, "invalid storage class");
         Object *o = s->obj = alloc_mem(&p->function, sizeof(Object));
+        o->readonly = exact || has(a->child, "const");
+        o->tls = tls;
         Node *id = NULL;
         o->type = s->type = annotate(f, a)->type =
             declarator(f, a->child->next, base_type(f, a->child), &id);
         o->alignment = alignment(f, a->child, o->type, true);
+        if (exact && o->type->nonatomic)
+            error_at(p, n->tok, "invalid atomic type for constexpr");
         if (o->type->bound) {
             error_at(p, n->tok, "compound literal cannot have variable length");
             return s->type;
         }
         Init **tail = &s->init;
-        initialize(f, o->type, b, 0, &tail);
-        reserve(f, o, n);
+        initialize(f, o->type, a->next, 0, &tail);
+        if (!f->depth || local || exact) static_initializer(f, o, n, exact);
+        if (!f->depth || local) {
+            o->local = o->defined = true;
+            o->symbol = o->name = private_symbol(f);
+            private_object(f, o, n);
+            n->kind = "id";
+        } else reserve(f, o, n);
         s->lvalue = true;
     } else if (is(n, "offsetof")) {
         s->value = member_offset(f, n);
@@ -1421,6 +1450,74 @@ static const char *static_address(Node *n, bool address_of, uint64_t *addend) {
     return NULL;
 }
 
+static void static_initializer(Function *f, Object *o, Node *d, bool exact) {
+    bool aggregate = indirect(o->type) || o->type->kind == ARRAY_T;
+    if (aggregate && o->type->size) o->bytes = alloc_mem(&f->p->unit, o->type->size);
+    Reloc **slot = &o->relocs;
+    int end = 0;
+    for (Init *i = sem(d)->init; i; i = i->next) {
+        if (i->type->kind == RECORD_T) {
+            unsupported(f->p, i->expr);
+            continue;
+        }
+        // A later designator can replace a previous pointer initializer.
+        if (i->offset < end) slot = &o->relocs;
+        int bytes = i->field ? (i->field->shift + i->field->width + 7) / 8 : i->type->size;
+        end = i->offset + bytes;
+        while (*slot && (*slot)->offset + 8 <= i->offset) slot = &(*slot)->next;
+        while (*slot && (*slot)->offset < end) *slot = (*slot)->next;
+        if (i->payload) {
+            memcpy(o->bytes + i->offset, i->payload->data, i->payload->length);
+            continue;
+        }
+        if (i->expr && i->type->kind == PTR_T && !exact) {
+            uint64_t addend = 0;
+            const char *name = static_address(i->expr, false, &addend);
+            if (name) {
+                Reloc *r = alloc_mem(&f->p->unit, sizeof *r);
+                *r = (Reloc){i->offset, name, (int64_t)addend, *slot};
+                *slot = r;
+                slot = &r->next;
+                continue;
+            }
+        }
+        if (i->type->bits > 64) {
+            uint64_t words[BITINT_WORDS] = {0};
+            if (i->expr && !eval_wide(i->expr, i->type, words))
+                error_at(f->p, d->tok, "initializer is not a constant expression");
+            memcpy(o->bytes + i->offset, words, i->type->size);
+            continue;
+        }
+        int64_t v = i->value;
+        if (i->expr && floating(i->type)) {
+            float_initializer(f->p, i, exact,
+                              aggregate ? o->bytes + i->offset : (unsigned char *)&o->value);
+            continue;
+        } else {
+            if (i->expr) {
+                Type *src = type(i->expr);
+                bool ok = floating(src) || src->bits > 64
+                    ? narrow_constant(i->expr, i->type, &v) : eval_integer(i->expr, &v);
+                if (!ok) error_at(f->p, d->tok, "initializer is not a constant expression");
+            }
+            v = convert_integer(i->type, v);
+        }
+        if (i->field) {
+            Member *m = i->field;
+            uint64_t mask = (UINT64_MAX >> (64 - m->width)) << m->shift;
+            uint64_t value = ((uint64_t)v << m->shift) & mask;
+            for (int j = 0; j < bytes; j++) {
+                unsigned char *byte = &o->bytes[i->offset + j];
+                *byte = (*byte & ~(mask >> (j * 8))) | (value >> (j * 8));
+            }
+        } else if (aggregate) {
+            for (int j = 0; j < i->type->size; j++)
+                o->bytes[i->offset + j] = (uint64_t)v >> (8 * j);
+        } else o->value = v;
+    }
+    o->constant = exact;
+}
+
 static void declaration(Function *f, Node *n) {
     Node *specs = n->child;
     Type *t = base_type(f, specs);
@@ -1490,14 +1587,9 @@ static void declaration(Function *f, Node *n) {
                 error_at(f->p, d->tok, "variable length array requires empty initializer");
             continue;
         }
-        Unit *unit = f->p->sema;
         if (o->type->nonatomic && has(specs, "constexpr"))
             error_at(f->p, d->tok, "invalid atomic type for constexpr");
-        if (f->depth && o->local) {
-            char name[40];
-            int len = snprintf(name, sizeof name, "L.lrcc.static.%d", ++unit->literal_count);
-            o->symbol = intern(f->p, name, len);
-        }
+        if (f->depth && o->local) o->symbol = private_symbol(f);
         if (!f->depth && !has(specs, "extern")) o->tentative = true;
         if (o->type->kind == OPAQUE_T && (f->depth || o->tentative || d->next)) {
             unsupported(f->p, d);
@@ -1512,82 +1604,12 @@ static void declaration(Function *f, Node *n) {
                 o->alignment = alignment(f, specs, o->type, true);
             }
             if (!f->depth || o->local || has(specs, "constexpr")) {
-                bool aggregate = indirect(o->type) || o->type->kind == ARRAY_T;
-                if (aggregate && o->type->size) o->bytes = alloc_mem(&f->p->unit, o->type->size);
-                Reloc **slot = &o->relocs;
-                int end = 0;
-                for (Init *i = sem(d)->init; i; i = i->next) {
-                    if (i->type->kind == RECORD_T) {
-                        unsupported(f->p, i->expr);
-                        continue;
-                    }
-                    // A later designator can replace a previous pointer initializer.
-                    if (i->offset < end) slot = &o->relocs;
-                    int bytes = i->field ? (i->field->shift + i->field->width + 7) / 8 : i->type->size;
-                    end = i->offset + bytes;
-                    while (*slot && (*slot)->offset + 8 <= i->offset) slot = &(*slot)->next;
-                    while (*slot && (*slot)->offset < end) *slot = (*slot)->next;
-                    if (i->payload) {
-                        memcpy(o->bytes + i->offset, i->payload->data, i->payload->length);
-                        continue;
-                    }
-                    if (i->expr && i->type->kind == PTR_T && !has(specs, "constexpr")) {
-                        uint64_t addend = 0;
-                        const char *name = static_address(i->expr, false, &addend);
-                        if (name) {
-                            Reloc *r = alloc_mem(&f->p->unit, sizeof *r);
-                            *r = (Reloc){i->offset, name, (int64_t)addend, *slot};
-                            *slot = r;
-                            slot = &r->next;
-                            continue;
-                        }
-                    }
-                    if (i->type->bits > 64) {
-                        uint64_t words[BITINT_WORDS] = {0};
-                        if (i->expr && !eval_wide(i->expr, i->type, words))
-                            error_at(f->p, d->tok, "initializer is not a constant expression");
-                        memcpy(o->bytes + i->offset, words, i->type->size);
-                        continue;
-                    }
-                    int64_t v = i->value;
-                    if (i->expr && floating(i->type)) {
-                        float_initializer(f->p, i, has(specs, "constexpr"),
-                                          aggregate ? o->bytes + i->offset : (unsigned char *)&o->value);
-                        continue;
-                    } else {
-                        if (i->expr) {
-                            Type *src = type(i->expr);
-                            bool ok = floating(src) || src->bits > 64
-                                ? narrow_constant(i->expr, i->type, &v) : eval_integer(i->expr, &v);
-                            if (!ok) error_at(f->p, d->tok, "initializer is not a constant expression");
-                        }
-                        v = convert_integer(i->type, v);
-                    }
-                    if (i->field) {
-                        Member *m = i->field;
-                        uint64_t mask = (UINT64_MAX >> (64 - m->width)) << m->shift;
-                        uint64_t value = ((uint64_t)v << m->shift) & mask;
-                        for (int j = 0; j < bytes; j++) {
-                            unsigned char *byte = &o->bytes[i->offset + j];
-                            *byte = (*byte & ~(mask >> (j * 8))) | (value >> (j * 8));
-                        }
-                    } else if (aggregate) {
-                        for (int j = 0; j < i->type->size; j++)
-                            o->bytes[i->offset + j] = (uint64_t)v >> (8 * j);
-                    } else o->value = v;
-                }
-                o->constant = has(specs, "constexpr");
+                static_initializer(f, o, d, has(specs, "constexpr"));
             }
         } else if (has(specs, "constexpr"))
             error_at(f->p, d->tok, "constexpr object requires an initializer");
-        if (o->symbol && f->depth) {
-            if (!o->type->size) error_at(f->p, d->tok, "object has incomplete type");
-            Object *data = alloc_mem(&f->p->unit, sizeof *data);
-            *data = *o;
-            data->name = o->symbol;
-            data->next = unit->private_data;
-            unit->private_data = data;
-        } else if (f->depth) reserve(f, o, d);
+        if (o->symbol && f->depth) private_object(f, o, d);
+        else if (f->depth) reserve(f, o, d);
         else if (o->type->kind == VOID_T || (d->next && !o->type->size))
             error_at(f->p, d->tok, "object has incomplete type");
     }

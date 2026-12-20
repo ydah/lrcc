@@ -11,8 +11,7 @@ DEPENDENCIES
   lrama (= 0.8.0)
 
 CHECKSUMS
-  bundler (4.0.19) sha256=b48056e4c77fb3853cc47775b5447ede44aaa4f53c32f168014ab4fe86587d47
-  lrama (0.8.0)
+  lrama (0.8.0) sha256=e44e14983c202a1b67b4b54f4bd979ef4abf8f129efd5df4f4c4a5d3c6f8d2a6
 
 BUNDLED WITH
-  4.0.19
+  4.1.0

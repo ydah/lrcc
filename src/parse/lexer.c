@@ -1,0 +1,124 @@
+#include "parse.h"
+#include "parser.h"
+#include <ctype.h>
+
+static const struct {
+    const char *text;
+    int kind;
+} spellings[] = {
+    {"void",VOID}, {"char",CHAR}, {"short",SHORT}, {"int",INT}, {"long",LONG},
+    {"float",FLOAT}, {"double",DOUBLE}, {"signed",SIGNED}, {"unsigned",UNSIGNED},
+    {"bool",BOOL}, {"_Bool",BOOL}, {"_Complex",COMPLEX}, {"_Decimal32",DECIMAL32},
+    {"_Decimal64",DECIMAL64}, {"_Decimal128",DECIMAL128}, {"_BitInt",BITINT},
+    {"struct",STRUCT}, {"union",UNION}, {"enum",ENUM}, {"typeof",TYPEOF},
+    {"typeof_unqual",TYPEOF_UNQUAL}, {"typedef",TYPEDEF}, {"extern",EXTERN},
+    {"static",STATIC}, {"thread_local",THREAD_LOCAL}, {"_Thread_local",THREAD_LOCAL},
+    {"auto",AUTO}, {"register",REGISTER}, {"constexpr",CONSTEXPR}, {"const",CONST},
+    {"volatile",VOLATILE}, {"restrict",RESTRICT}, {"inline",INLINE}, {"_Noreturn",NORETURN},
+    {"alignas",ALIGNAS}, {"_Alignas",ALIGNAS}, {"_Atomic",ATOMIC}, {"static_assert",STATIC_ASSERT},
+    {"_Static_assert",STATIC_ASSERT}, {"alignof",ALIGNOF}, {"_Alignof",ALIGNOF},
+    {"sizeof",SIZEOF}, {"_Generic",GENERIC}, {"true",TRUE}, {"false",FALSE}, {"nullptr",NULLPTR},
+    {"if",IF}, {"else",ELSE}, {"switch",SWITCH}, {"case",CASE}, {"default",DEFAULT},
+    {"do",DO}, {"while",WHILE}, {"for",FOR}, {"break",BREAK}, {"continue",CONTINUE},
+    {"goto",GOTO}, {"return",RETURN}, {"->",PTR}, {"...",ELLIPSIS}, {"::",COLONCOLON},
+    {"++",INC}, {"--",DEC}, {"<<",SHL}, {">>",SHR}, {"<=",LE}, {">=",GE},
+    {"==",EQ}, {"!=",NE}, {"&&",AND}, {"||",OR}, {"*=",ASSIGN_OP}, {"/=",ASSIGN_OP},
+    {"%=",ASSIGN_OP}, {"+=",ASSIGN_OP}, {"-=",ASSIGN_OP}, {"<<=",ASSIGN_OP},
+    {">>=",ASSIGN_OP}, {"&=",ASSIGN_OP}, {"^=",ASSIGN_OP}, {"|=",ASSIGN_OP},
+    {"<:",'['}, {":>",']'}, {"<%",'{'}, {"%>",'}'}
+};
+
+static int kind(Token *t) {
+    if (!t) return 0;
+    const char *s = t->text;
+    unsigned char c = *s;
+    if (isdigit(c) || (c == '.' && isdigit((unsigned char)s[1]))) return NUMBER;
+    if (!s[1] && ispunct(c) && c != '_') return c;
+    const char *quote = strpbrk(s, "\"'");
+    if (quote) return *quote == '"' ? STRING_LITERAL : CHARACTER;
+    for (size_t i = 0; i < sizeof spellings / sizeof *spellings; ++i)
+        if (!strcmp(s, spellings[i].text)) return spellings[i].kind;
+    return isalpha(c) || c == '_' || c >= 128 || c == '\\' ? NAME : YYUNDEF;
+}
+
+static bool type_start(Parser *p, Token *t) {
+    int k = kind(t);
+    return (k >= VOID && k <= TYPEOF_UNQUAL) || k == CONST || k == VOLATILE ||
+           k == RESTRICT || k == ATOMIC || (k == NAME && is_type(p,t->text));
+}
+
+static Token *arguments(Parser *p, Token *first) {
+    size_t count = 0, len = 0;
+    Token *t = first;
+    do {
+        if (!t) break;
+        count++;
+        len += strlen(t->text) + 1;
+        t = t->next;
+    } while (kind(t) != ']' || kind(t->next) != ']');
+    char *stack = alloc_mem(&p->unit,count + 1);
+    char *buf = alloc_mem(&p->unit,len + 1);
+    size_t depth = 0, used = 0;
+    for (t = first; t && count--; t = t->next) {
+        int k = kind(t);
+        if (k == '(' || k == '[' || k == '{') stack[depth++] = k == '(' ? ')' : k == '[' ? ']' : '}';
+        if (k == ')' || k == ']' || k == '}') {
+            if (!depth || stack[--depth] != k) break;
+        }
+        if (t->space && used) buf[used++] = ' ';
+        size_t n = strlen(t->text);
+        memcpy(buf + used,t->text,n);
+        used += n;
+        if (!depth) {
+            Token *arg = alloc_mem(&p->unit,sizeof *arg);
+            *arg = *first;
+            arg->text = intern(p,buf,used);
+            p->cur = t->next;
+            return arg;
+        }
+    }
+    error_at(p,first,"unbalanced attribute arguments");
+    return first;
+}
+
+int yylex(YYSTYPE *value, YYLTYPE *loc, Parser *p) {
+    *value = NULL;
+    if (p->pending) {
+        *loc = p->pending;
+        p->pending = NULL;
+        return is_type(p,(*loc)->text) ? TYPE : VARIABLE;
+    }
+    Token *t = p->cur;
+    if (!t) {
+        *loc = p->last;
+        return 0;
+    }
+    p->last = *loc = t;
+    p->cur = t->next;
+    int k = kind(t);
+    if (p->attr_depth) {
+        if (k == ']') --p->attr_depth;
+        else if (k == '(') {
+            *loc = arguments(p,t);
+            return ATTR_ARGS;
+        } else if (k == NAME || (k >= VOID && k <= RETURN)) return ATTR_NAME;
+        return k;
+    }
+    if (k == '[' && kind(p->cur) == '[') {
+        p->cur = p->cur->next;
+        p->attr_depth = 2;
+        return ATTR_OPEN;
+    }
+    if (k == ATOMIC && kind(p->cur) == '(') k = ATOMIC_TS;
+    if (k == ':' && p->enum_state && type_start(p,p->cur)) k = ENUM_COLON;
+    p->enum_state = k == ENUM ? 1 : p->enum_state == 1 && k == NAME ? 2 : 0;
+    if (k == NAME) p->pending = t;
+    return k;
+}
+
+void yyerror(YYLTYPE *loc, Parser *p, const char *msg) {
+    p->parse_error = true;
+    if (strstr(msg,"unexpected VARIABLE") || strstr(msg,"unexpected TYPE,"))
+        error_at(p,*loc,"unexpected identifier '%s'",(*loc)->text);
+    else error_at(p,*loc,"%s",msg);
+}

@@ -1,0 +1,41 @@
+BUILD ?= build
+GEN := $(BUILD)/gen
+LRAMA ?= bundle exec lrama
+CFLAGS ?= -O1 -g
+WARN := -std=c17 -pedantic -Wall -Wextra
+CPPFLAGS += -I. -I$(GEN)
+SRC := $(wildcard src/*/*.c src/target/*/*.c)
+OBJ := $(SRC:%.c=$(BUILD)/%.o) $(GEN)/parser.o
+
+.DELETE_ON_ERROR:
+.PHONY: all parser test clean
+all: $(BUILD)/lrcc
+
+parser: $(GEN)/parser.c $(GEN)/parser.h $(GEN)/parser.output
+
+$(GEN)/parser.c: src/parse/c23.y
+	@mkdir -p $(@D)
+	LANG=C.UTF-8 $(LRAMA) -W --header=$(GEN)/parser.h -o $@ \
+	    -r states,solved --report-file=$(GEN)/parser.output $<
+
+$(GEN)/parser.h $(GEN)/parser.output: $(GEN)/parser.c
+	@test -f $@ || $(MAKE) -B $(GEN)/parser.c
+
+$(GEN)/parser.o: $(GEN)/parser.c $(GEN)/parser.h
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARN) -Wno-unused-parameter -MMD -MP -c -o $@ $<
+
+$(filter $(BUILD)/src/parse/%,$(OBJ)): $(GEN)/parser.h
+$(BUILD)/%.o: %.c
+	@mkdir -p $(@D)
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARN) -MMD -MP -c -o $@ $<
+
+$(BUILD)/lrcc: $(OBJ)
+	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $^
+
+-include $(OBJ:.o=.d)
+
+test: all
+	ruby tools/run_tests.rb $(BUILD)/lrcc
+
+clean:
+	rm -rf $(BUILD)

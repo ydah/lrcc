@@ -1,0 +1,62 @@
+#include "parse.h"
+
+typedef struct Binding {
+    const char *name;
+    bool type;
+    struct Binding *next;
+} Binding;
+
+typedef struct Scope {
+    struct Scope *parent;
+    Binding *names;
+} Scope;
+
+void push(Parser *p) {
+    Scope *s = alloc_mem(&p->unit, sizeof *s);
+    s->parent = p->scope;
+    p->scope = s;
+    if (p->trace_ctx) fputs("push\n", stderr);
+}
+
+void pop(Parser *p) {
+    if (p->trace_ctx) fputs("pop\n", stderr);
+    p->scope = p->scope->parent;
+}
+
+bool is_type(Parser *p, const char *name) {
+    for (Scope *s = p->scope; s; s = s->parent)
+        for (Binding *b = s->names; b; b = b->next)
+            if (name == b->name) return b->type;
+    return !strcmp(name, "__builtin_va_list");
+}
+
+Node *declare(Parser *p, Node *d, bool type) {
+    Node *id = d;
+    while (id->child) id = id->child;
+    Binding *b = alloc_mem(&p->unit, sizeof *b);
+    b->name = id->tok->text;
+    b->type = type;
+    b->next = p->scope->names;
+    p->scope->names = b;
+    if (p->trace_ctx) fprintf(stderr, "declare %s %s\n", type ? "typedef" : "variable", b->name);
+    return d;
+}
+
+Node *capture(Parser *p, Node *params) {
+    params->params = p->scope->names;
+    if (p->trace_ctx) fputs("capture\n", stderr);
+    pop(p);
+    return params;
+}
+
+Node *function_scope(Parser *p, Node *specs, Node *d) {
+    push(p);
+    Node *n = d;
+    while (n->child && strcmp(n->child->kind, "id")) n = n->child;
+    if (!strcmp(n->kind, "func")) {
+        p->scope->names = n->child->next->params;
+        if (p->trace_ctx) fputs("replay\n", stderr);
+    }
+    declare(p, d, false);
+    return SEQ(specs, d);
+}

@@ -1,0 +1,20 @@
+name: ci
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    strategy:
+      matrix:
+        cc: [gcc-14, clang]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ruby/setup-ruby@v1
+        with:
+          ruby-version: "3.4"
+          bundler-cache: true
+      - run: sudo apt-get update && sudo apt-get install -y gcc-14 clang
+      - run: make -j4 CC=${{ matrix.cc }} test
+      - if: matrix.cc == 'clang'
+        run: make -j4 BUILD=build/sanitized CC=clang CFLAGS="-O1 -g -fsanitize=address,undefined -fno-sanitize-recover=all" test

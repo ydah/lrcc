@@ -1,0 +1,57 @@
+#ifndef LRCC_H
+#define LRCC_H
+
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdio.h>
+
+typedef struct Block *Arena;
+typedef struct Token Token;
+struct Token {
+    const char *text, *file;
+    int line, column;
+    bool bol, space;
+    Token *next;
+    struct Hide *hide;
+};
+
+typedef struct Node Node;
+struct Node {
+    const char *kind;
+    Token *tok;
+    Node *child, *next;
+    void *sem;
+    Node *tail, *attrs;
+    struct Binding *params;
+};
+
+typedef struct Parser {
+    FILE *out;
+    bool darwin, dump_ir, dump_ast, trace_ctx, optimize, syntax_only, verify, debug;
+    bool cpp_output, freestanding, nostdinc, preprocess_only, no_markers, werror;
+    int nopts;
+    char **opts;
+    const char *include_dir;
+    int errors;
+    Arena unit, function;
+    void *sema;
+    struct Symbol *symbols[4096];
+    struct Scope *scope;
+    struct Diagnostic *diagnostics;
+    Token *cur, *last, *pending;
+    const char *path;
+    int enum_state, attr_depth;
+    bool parse_error;
+} Parser;
+
+void *alloc_mem(Arena *, size_t);
+void release(Arena *);
+const char *intern(Parser *, const char *, size_t);
+void error_at(Parser *, Token *, const char *, ...);
+void warning_at(Parser *, Token *, const char *, ...);
+Token *preprocess(Parser *, const char *);
+void print_tokens(FILE *, Token *, bool);
+void compile_external(Parser *, Node *);
+bool verify_diagnostics(Parser *);
+int translate(Parser *, const char *);
+#endif

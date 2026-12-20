@@ -1333,8 +1333,8 @@ void compile_external(Parser *p, Node *n) {
     f.name = fn->name;
     f.local = fn->local;
     Node *func = decl;
-    while (func && !is(func, "func")) func = func->child;
-    if (!func || !record_abi(f.result) ||
+    while (func->child && !is(func->child, "id")) func = func->child;
+    if (!is(func, "func") || !record_abi(f.result) ||
         fn->type->opaque_params) {
         unsupported(p, decl);
         return;

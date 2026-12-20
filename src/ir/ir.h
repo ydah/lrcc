@@ -57,7 +57,7 @@ typedef struct Object {
     Type *type;
     int depth, slot, alignment;
     bool tag, fixed_base, alias, defined, local, readonly, tentative, constant, enumerator;
-    bool tls, external_definition, volatile_access;
+    bool tls, block_extern, external_definition, volatile_access;
     Token *inline_violation;
     int64_t value;
     unsigned char *bytes;

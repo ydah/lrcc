@@ -4,6 +4,7 @@ static _Thread_local int zero[4];
 
 int *update(void) {
     extern thread_local int other;
+    extern thread_local int other;
     static thread_local int count = 1;
     value += other++ + zero[2]++ + count++;
     return &value;

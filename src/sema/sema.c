@@ -476,11 +476,15 @@ static Object *bind(Function *f, Node *d, Type *t, Node *specs, bool definition)
     else if (tls && f->depth && !has(specs, "static") && !has(specs, "extern"))
         error_at(f->p, id->tok, "thread_local requires static or extern");
     Object *o = lookup(f, id);
-    if (o && !o->depth && f->depth && has(specs, "extern") && o->tls != tls)
-        error_at(f->p, id->tok, "inconsistent thread_local");
+    bool block_extern = f->depth && has(specs, "extern");
+    Object *linked = block_extern && o && (!o->depth || o->block_extern) ? o : NULL;
+    if (linked && o->depth != f->depth) {
+        if (o->tls != tls) error_at(f->p, id->tok, "inconsistent thread_local");
+        if (!compatible(o->type, t)) error_at(f->p, id->tok, "conflicting types for '%s'", o->name);
+    }
     if (o && o->depth == f->depth) {
         if (o->tls != tls) error_at(f->p, id->tok, "inconsistent thread_local");
-        if (f->depth || (o->defined && definition))
+        if ((f->depth && !linked) || (o->defined && definition))
             error_at(f->p, id->tok, "redefinition of '%s'", o->name);
         else if (!compatible(o->type, t))
             error_at(f->p, id->tok, "conflicting types for '%s'", o->name);
@@ -488,6 +492,8 @@ static Object *bind(Function *f, Node *d, Type *t, Node *specs, bool definition)
     } else {
         o = alloc_mem(f->depth ? &f->p->function : &f->p->unit, sizeof(Object));
         o->name = id->tok->text;
+        o->block_extern = block_extern;
+        if (linked) o->symbol = linked->symbol;
         o->depth = f->depth;
         o->next = f->objects;
         f->objects = o;

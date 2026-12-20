@@ -1,0 +1,12 @@
+lua:
+  repository: https://github.com/lua/lua
+  test: tests/projects/lua.lua
+  coverage: smoke
+  gnu_extensions: []
+zlib:
+  repository: https://github.com/madler/zlib
+  test: tests/projects/zlib.c
+  coverage: smoke
+  gnu_extensions: []
+sqlite:
+  coverage: pending

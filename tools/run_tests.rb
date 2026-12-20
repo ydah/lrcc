@@ -11,7 +11,7 @@ def run(*cmd, code: 0)
   out
 end
 
-Dir.mktmpdir do |dir|
+Dir.mktmpdir("run-", File.dirname(cc)) do |dir|
   Dir["tests/run/*.c"].sort.each do |src|
     exe = File.join(dir, File.basename(src, ".c"))
     run(cc, src, "-o", exe)

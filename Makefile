@@ -58,3 +58,7 @@ corpus: all
 .PHONY: bootstrap
 bootstrap: all
 	ruby tools/compare_stages.rb $(BUILD)
+
+.PHONY: projects
+projects: all
+	ruby tools/projects.rb $(BUILD)

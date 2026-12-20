@@ -1,0 +1,395 @@
+# N3220, Annex J.3. See docs/impl-defined.md for each decision.
+---
+- item: 'J.3.2(1)'
+  summary: Diagnostic format
+  owner: compiler
+- item: 'J.3.2(2)'
+  summary: Whitespace handling
+  owner: compiler
+- item: 'J.3.3(1)'
+  summary: Source character set
+  owner: compiler
+- item: 'J.3.3(2)'
+  summary: Freestanding startup function
+  owner: runtime
+- item: 'J.3.3(3)'
+  summary: Freestanding termination
+  owner: runtime
+- item: 'J.3.3(4)'
+  summary: Hosted main
+  owner: runtime
+- item: 'J.3.3(5)'
+  summary: Startup arguments
+  owner: runtime
+- item: 'J.3.3(6)'
+  summary: Interactive devices
+  owner: runtime
+- item: 'J.3.3(7)'
+  summary: Freestanding threads
+  owner: runtime
+- item: 'J.3.3(8)'
+  summary: Signals and default actions
+  owner: runtime
+- item: 'J.3.3(9)'
+  summary: Signals for computational exceptions
+  owner: runtime
+- item: 'J.3.3(10)'
+  summary: Signals ignored at startup
+  owner: runtime
+- item: 'J.3.3(11)'
+  summary: Environment variables
+  owner: runtime
+- item: 'J.3.3(12)'
+  summary: Command execution
+  owner: runtime
+- item: 'J.3.4(1)'
+  summary: Multibyte characters and universal character names
+  owner: compiler
+- item: 'J.3.4(2)'
+  summary: Significant length of identifiers
+  owner: compiler
+- item: 'J.3.5(1)'
+  summary: Bits per byte
+  owner: target
+- item: 'J.3.5(2)'
+  summary: Execution character set
+  owner: compiler
+- item: 'J.3.5(3)'
+  summary: Control character values
+  owner: compiler
+- item: 'J.3.5(4)'
+  summary: Nonbasic characters stored in char
+  owner: target
+- item: 'J.3.5(5)'
+  summary: Signedness of char
+  owner: target
+- item: 'J.3.5(6)'
+  summary: Ordinary literal encoding
+  owner: compiler
+- item: 'J.3.5(7)'
+  summary: Wide literal encoding
+  owner: unsupported
+- item: 'J.3.5(8)'
+  summary: Conversion from source to execution characters
+  owner: compiler
+- item: 'J.3.5(9)'
+  summary: Multibyte character constants
+  owner: unsupported
+- item: 'J.3.5(10)'
+  summary: Wide character constants with multiple or unrepresentable characters
+  owner: unsupported
+- item: 'J.3.5(11)'
+  summary: Locale for wide character constants
+  owner: unsupported
+- item: 'J.3.5(12)'
+  summary: Locale for wide string literals
+  owner: unsupported
+- item: 'J.3.5(13)'
+  summary: Representable range in string literals
+  owner: compiler
+- item: 'J.3.5(14)'
+  summary: Encoding of wchar_t
+  owner: target
+- item: 'J.3.6(1)'
+  summary: Extended integer types
+  owner: compiler
+- item: 'J.3.6(2)'
+  summary: Rank of extended integers of equal precision
+  owner: compiler
+- item: 'J.3.6(3)'
+  summary: Out-of-range conversion to signed integers
+  owner: target
+- item: 'J.3.6(4)'
+  summary: Signed bitwise operations
+  owner: target
+- item: 'J.3.7(1)'
+  summary: Accuracy of arithmetic and math functions
+  owner: target
+- item: 'J.3.7(2)'
+  summary: Accuracy of conversions to and from strings
+  owner: runtime
+- item: 'J.3.7(3)'
+  summary: Rounding mode values
+  owner: compiler
+- item: 'J.3.7(4)'
+  summary: Binary evaluation method
+  owner: compiler
+- item: 'J.3.7(5)'
+  summary: Decimal evaluation method
+  owner: unsupported
+- item: 'J.3.7(6)'
+  summary: Decimal floating types
+  owner: unsupported
+- item: 'J.3.7(7)'
+  summary: Rounding integers to floating point
+  owner: target
+- item: 'J.3.7(8)'
+  summary: Conversion to lower floating-point precision
+  owner: target
+- item: 'J.3.7(9)'
+  summary: Rounding floating constants
+  owner: compiler
+- item: 'J.3.7(10)'
+  summary: Contraction of arithmetic expressions
+  owner: compiler
+- item: 'J.3.7(11)'
+  summary: Access to the floating-point environment
+  owner: compiler
+- item: 'J.3.7(12)'
+  summary: Additional exceptions and rounding modes
+  owner: runtime
+- item: 'J.3.7(13)'
+  summary: Default contraction setting
+  owner: compiler
+- item: 'J.3.8(1)'
+  summary: Conversions between pointers and integers
+  owner: target
+- item: 'J.3.8(2)'
+  summary: Pointer differences
+  owner: target
+- item: 'J.3.9(1)'
+  summary: register
+  owner: compiler
+- item: 'J.3.9(2)'
+  summary: inline
+  owner: compiler
+- item: 'J.3.10(1)'
+  summary: Signedness of int bit-fields
+  owner: target
+- item: 'J.3.10(2)'
+  summary: Permitted bit-field types
+  owner: compiler
+- item: 'J.3.10(3)'
+  summary: Atomic bit-fields
+  owner: compiler
+- item: 'J.3.10(4)'
+  summary: Bit-field storage boundaries
+  owner: target
+- item: 'J.3.10(5)'
+  summary: Bit-field allocation order
+  owner: target
+- item: 'J.3.10(6)'
+  summary: Alignment of ordinary members
+  owner: target
+- item: 'J.3.10(7)'
+  summary: Enumerations without a fixed underlying type
+  owner: compiler
+- item: 'J.3.11(1)'
+  summary: Volatile accesses
+  owner: compiler
+- item: 'J.3.12(1)'
+  summary: Header names in pragmas
+  owner: compiler
+- item: 'J.3.12(2)'
+  summary: Header name mapping
+  owner: compiler
+- item: 'J.3.12(3)'
+  summary: Character constants in conditional inclusion
+  owner: compiler
+- item: 'J.3.12(4)'
+  summary: Signedness of character constants in conditional expressions
+  owner: compiler
+- item: 'J.3.12(5)'
+  summary: Search order for angle brackets
+  owner: compiler
+- item: 'J.3.12(6)'
+  summary: Search order for quotes
+  owner: compiler
+- item: 'J.3.12(7)'
+  summary: Header names after macro expansion
+  owner: compiler
+- item: 'J.3.12(8)'
+  summary: Include nesting depth
+  owner: compiler
+- item: 'J.3.12(9)'
+  summary: Universal character names in stringization
+  owner: compiler
+- item: 'J.3.12(10)'
+  summary: Implementation-specific pragmas
+  owner: compiler
+- item: 'J.3.12(11)'
+  summary: Unavailable translation date or time
+  owner: compiler
+- item: 'J.3.13(1)'
+  summary: Freestanding library
+  owner: compiler
+- item: 'J.3.13(2)'
+  summary: Diagnostics from assert
+  owner: runtime
+- item: 'J.3.13(3)'
+  summary: Exception flag representation
+  owner: runtime
+- item: 'J.3.13(4)'
+  summary: Explicitly raised exceptions and the inexact exception
+  owner: runtime
+- item: 'J.3.13(5)'
+  summary: Locale names
+  owner: runtime
+- item: 'J.3.13(6)'
+  summary: float_t and double_t
+  owner: compiler
+- item: 'J.3.13(7)'
+  summary: Decimal evaluation types
+  owner: unsupported
+- item: 'J.3.13(8)'
+  summary: Additional domain errors
+  owner: runtime
+- item: 'J.3.13(9)'
+  summary: Domain and pole errors
+  owner: runtime
+- item: 'J.3.13(10)'
+  summary: Underflow
+  owner: runtime
+- item: 'J.3.13(11)'
+  summary: Zero divisor in fmod
+  owner: runtime
+- item: 'J.3.13(12)'
+  summary: Zero divisor in remainder
+  owner: runtime
+- item: 'J.3.13(13)'
+  summary: Quotient returned by remquo
+  owner: runtime
+- item: 'J.3.13(14)'
+  summary: Zero divisor in remquo
+  owner: runtime
+- item: 'J.3.13(15)'
+  summary: Signal mask during signal handling
+  owner: runtime
+- item: 'J.3.13(16)'
+  summary: Byte order macros
+  owner: target
+- item: 'J.3.13(17)'
+  summary: NULL
+  owner: compiler
+- item: 'J.3.13(18)'
+  summary: Final line of a text stream
+  owner: runtime
+- item: 'J.3.13(19)'
+  summary: Spaces before a newline
+  owner: runtime
+- item: 'J.3.13(20)'
+  summary: Bytes appended to a binary stream
+  owner: runtime
+- item: 'J.3.13(21)'
+  summary: File position in append mode
+  owner: runtime
+- item: 'J.3.13(22)'
+  summary: Writing within a text stream
+  owner: runtime
+- item: 'J.3.13(23)'
+  summary: Buffering
+  owner: runtime
+- item: 'J.3.13(24)'
+  summary: Empty files
+  owner: runtime
+- item: 'J.3.13(25)'
+  summary: File names
+  owner: runtime
+- item: 'J.3.13(26)'
+  summary: Opening a file more than once
+  owner: runtime
+- item: 'J.3.13(27)'
+  summary: File encoding
+  owner: runtime
+- item: 'J.3.13(28)'
+  summary: Removing an open file
+  owner: runtime
+- item: 'J.3.13(29)'
+  summary: Renaming over an existing file
+  owner: runtime
+- item: 'J.3.13(30)'
+  summary: Temporary files after abnormal termination
+  owner: runtime
+- item: 'J.3.13(31)'
+  summary: Changing stream modes
+  owner: runtime
+- item: 'J.3.13(32)'
+  summary: Formatting infinity and NaN
+  owner: runtime
+- item: 'J.3.13(33)'
+  summary: Pointer output
+  owner: runtime
+- item: 'J.3.13(34)'
+  summary: Hyphens in scansets
+  owner: runtime
+- item: 'J.3.13(35)'
+  summary: Pointer input
+  owner: runtime
+- item: 'J.3.13(36)'
+  summary: File positioning failures
+  owner: runtime
+- item: 'J.3.13(37)'
+  summary: Parsing NaN from strings
+  owner: runtime
+- item: 'J.3.13(38)'
+  summary: Underflow in string conversions
+  owner: runtime
+- item: 'J.3.13(39)'
+  summary: Conversion of NaN to decimal floating types
+  owner: unsupported
+- item: 'J.3.13(40)'
+  summary: Underflow in conversions to decimal floating types
+  owner: unsupported
+- item: 'J.3.13(41)'
+  summary: Zero-size allocations
+  owner: runtime
+- item: 'J.3.13(42)'
+  summary: abort and _Exit
+  owner: runtime
+- item: 'J.3.13(43)'
+  summary: Process exit status
+  owner: runtime
+- item: 'J.3.13(44)'
+  summary: Return value of system
+  owner: runtime
+- item: 'J.3.13(45)'
+  summary: State of legacy multibyte conversions
+  owner: runtime
+- item: 'J.3.13(46)'
+  summary: Concurrent multibyte conversions
+  owner: runtime
+- item: 'J.3.13(47)'
+  summary: Time range and precision
+  owner: runtime
+- item: 'J.3.13(48)'
+  summary: Time zones and daylight saving time
+  owner: runtime
+- item: 'J.3.13(49)'
+  summary: Monotonic time and uptime
+  owner: runtime
+- item: 'J.3.13(50)'
+  summary: Thread execution time
+  owner: runtime
+- item: 'J.3.13(51)'
+  summary: Origin of clock
+  owner: runtime
+- item: 'J.3.13(52)'
+  summary: Epoch for TIME_UTC
+  owner: runtime
+- item: 'J.3.13(53)'
+  summary: Time zone formatting
+  owner: runtime
+- item: 'J.3.13(54)'
+  summary: Internal mbstate_t
+  owner: runtime
+- item: 'J.3.13(55)'
+  summary: Math functions and rounding direction
+  owner: runtime
+- item: 'J.3.14(1)'
+  summary: Limit and precision macros
+  owner: target
+- item: 'J.3.14(2)'
+  summary: Indirect access from another thread
+  owner: target
+- item: 'J.3.14(3)'
+  summary: Byte representation of objects
+  owner: target
+- item: 'J.3.14(4)'
+  summary: Extended alignments
+  owner: compiler
+- item: 'J.3.14(5)'
+  summary: Valid alignment values
+  owner: compiler
+- item: 'J.3.14(6)'
+  summary: Type sizes and alignments
+  owner: target

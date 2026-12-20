@@ -157,6 +157,8 @@ Object *byte_object(Parser *, unsigned char *, int, bool);
 int literal_bytes(Parser *, Node *, unsigned char **, bool *);
 int64_t convert_integer(Type *, int64_t);
 bool fold_binary(const char *, Type *, int64_t, int64_t, int64_t *);
+bool float_to_integer(Node *, Type *, uint64_t *);
+bool float_comparison(Node *, int64_t *);
 void float_initializer(Parser *, Init *, bool, unsigned char *);
 bool eval_integer(Node *, int64_t *);
 bool eval_wide(Node *, Type *, uint64_t *);

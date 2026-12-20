@@ -107,3 +107,33 @@ void float_initializer(Parser *p, Init *init, bool exact, unsigned char *dest) {
     store_real(dest, real_type(t), __builtin_creall(x));
     if (t->kind == COMPLEX_T) store_real(dest + t->base->size, t->base, __builtin_cimagl(x));
 }
+
+bool float_to_integer(Node *n, Type *t, uint64_t *out) {
+    Number x;
+    if (!evaluate(n, &x)) return false;
+    if (t->kind == BOOL_T) {
+        *out = x != 0;
+        return true;
+    }
+    if (t->kind != INT_T) return false;
+    long double re = (long double)x;
+    uint64_t bits[2] = {0};
+    memcpy(bits, &re, 10);
+    return __lrcc_wide(out, width(t), bits, -128, NULL, W_FROM_EXTENDED);
+}
+
+bool float_comparison(Node *n, int64_t *result) {
+    Type *t = sem(n)->op_type;
+    Number x, y;
+    if (!evaluate(n->child, &x) || !evaluate(n->child->next, &y)) return false;
+    x = round_to(t, x);
+    y = round_to(t, y);
+    if (is(n, "==")) *result = x == y;
+    else if (is(n, "!=")) *result = x != y;
+    else if (is(n, "<")) *result = (long double)x < (long double)y;
+    else if (is(n, ">")) *result = (long double)x > (long double)y;
+    else if (is(n, "<=")) *result = (long double)x <= (long double)y;
+    else if (is(n, ">=")) *result = (long double)x >= (long double)y;
+    else return false;
+    return true;
+}

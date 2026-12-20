@@ -174,21 +174,7 @@ static bool wide_expr(Node *n, Type *t, uint64_t *out) {
 bool eval_wide(Node *n, Type *t, uint64_t *out) {
     Type *src = type(n);
     uint64_t x[BITINT_WORDS];
-    if (src->kind == FLOAT_T) {
-        bool neg = is(n, "neg");
-        if (neg || is(n, "pos")) n = n->child;
-        if (!is(n, "number") && !(is(n, "id") && sem(n)->obj && sem(n)->obj->constant))
-            return false;
-        if (extended(src)) {
-            memcpy(x, is(n, "id") ? (void *)sem(n)->obj->bytes : (void *)sem(n)->limbs, 16);
-            if (neg) x[1] ^= 32768;
-            return __lrcc_wide(out, width(t), x, width(src), NULL, W_FROM_EXTENDED);
-        }
-        x[0] = sem(n)->value;
-        if (neg) x[0] ^= (uint64_t)1 << (src->size * 8 - 1);
-        return __lrcc_wide(out, width(t), x, width(src), NULL,
-                           src->size == 4 ? W_FROM_FLOAT : W_FROM_DOUBLE);
-    }
+    if (floating(src)) return float_to_integer(n, t, out);
     if (src->bits > 64) {
         if (width(src) == width(t)) return wide_expr(n, src, out);
         if (!wide_expr(n, src, x)) return false;
@@ -225,6 +211,12 @@ bool narrow_constant(Node *n, Type *to, int64_t *v) {
 }
 
 static bool truth(Node *n, int64_t *v) {
+    if (sem(n) && floating(type(n))) {
+        uint64_t result;
+        if (!float_to_integer(n, &bool_type, &result)) return false;
+        *v = result;
+        return true;
+    }
     return sem(n) && type(n)->bits > 64 ? narrow_constant(n, &bool_type, v) : eval_integer(n, v);
 }
 
@@ -232,6 +224,14 @@ bool eval_integer(Node *n, int64_t *v) {
     if (!sem(n) || floating(type(n))) return false;
     Node *a = n->child;
     if (type(n)->bits > 64) return narrow_constant(n, NULL, v);
+    if (is(n, "cast") && floating(type(a->next))) {
+        uint64_t result;
+        if (!float_to_integer(a->next, type(n), &result)) return false;
+        *v = convert_integer(type(n), result);
+        return true;
+    }
+    if (sem(n)->op_type && floating(sem(n)->op_type) && wide_op(n->kind) >= W_EQ)
+        return float_comparison(n, v);
     if (is(n, "cast") && type(a->next)->bits > 64) return narrow_constant(a->next, type(n), v);
     if (sem(n)->op_type && sem(n)->op_type->bits > 64 && wide_op(n->kind) >= W_EQ)
         return narrow_constant(n, type(n), v);

@@ -18,3 +18,12 @@ jobs:
       - run: make -j4 CC=${{ matrix.cc }} test
       - if: matrix.cc == 'clang'
         run: make -j4 BUILD=build/sanitized CC=clang CFLAGS="-O1 -g -fsanitize=address,undefined -fno-sanitize-recover=all" test
+      - if: matrix.cc == 'gcc-14'
+        run: |
+          make CC=gcc-14 bootstrap
+          make differential
+          ruby tools/conformance.rb
+          make dist
+          mkdir -p build/dist-test
+          tar -xzf build/lrcc.tar.gz -C build/dist-test
+          make -C build/dist-test/lrcc -j4 LRAMA=false test

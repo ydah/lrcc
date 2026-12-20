@@ -62,3 +62,7 @@ bootstrap: all
 .PHONY: projects
 projects: all
 	ruby tools/projects.rb $(BUILD)
+
+.PHONY: differential
+differential: all
+	ruby tools/differential.rb $(BUILD)

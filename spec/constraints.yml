@@ -82,6 +82,9 @@
   invalid: tests/sema/operators.c
 - paragraph: 6.5.3.6p4
   summary: Compound literal must allow an equivalent definition at its scope
+  diagnostic: invalid storage class for compound literal
+  valid: tests/run/compound.c
+  invalid: tests/sema/conversions.c
 - paragraph: 6.5.4.1p1
   summary: Eligible modifiable operand for prefix updates
   diagnostic: modifiable lvalue
@@ -114,8 +117,14 @@
   invalid: tests/sema/operators.c
 - paragraph: 6.5.5p3
   summary: Explicit cast required for non-assignment pointer conversions
+  diagnostic: implicit pointer conversion
+  valid: tests/run/casts.c
+  invalid: tests/sema/conversions.c
 - paragraph: 6.5.5p4
   summary: No pointer conversions to or from floating types
+  diagnostic: invalid cast between pointer and floating type
+  valid: tests/run/casts.c
+  invalid: tests/sema/conversions.c
 - paragraph: 6.5.6p2
   summary: Arithmetic operands for multiplication and division, integers for remainder
   diagnostic: invalid operands
@@ -181,6 +190,9 @@
   invalid: tests/sema/operators.c
 - paragraph: 6.5.16p2
   summary: Scalar condition in conditional expression
+  diagnostic: expected a scalar condition
+  valid: tests/run/operators.c
+  invalid: tests/sema/conversions.c
 - paragraph: 6.5.16p3
   summary: Compatible alternatives in conditional expression
   diagnostic: incompatible record types

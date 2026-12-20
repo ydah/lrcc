@@ -804,6 +804,10 @@ static Type *expr(Function *f, Node *n) {
     Node *a = n->child, *b = a ? a->next : NULL;
     Sem *s = annotate(f, n);
     if (is(n, "literal")) {
+        if (is(a, "extern") || is(a, "auto")) {
+            error_at(p, a->tok, "invalid storage class for compound literal");
+            return s->type;
+        }
         if (!f->depth || !is(a, "type")) {
             unsupported(p, n);
             return s->type;
@@ -886,6 +890,9 @@ static Type *expr(Function *f, Node *n) {
         if (s->type->kind == RECORD_T ||
             (src->kind == RECORD_T && s->type->kind != VOID_T))
             error_at(p, n->tok, "invalid cast involving a record");
+        if ((s->type->kind == PTR_T && src->kind == FLOAT_T) ||
+            (s->type->kind == FLOAT_T && src->kind == PTR_T))
+            error_at(p, n->tok, "invalid cast between pointer and floating type");
     } else if (is(n, "sizeof") || is(n, "alignof")) {
         Type *t = expr(f, a);
         s->type = &ulong_type;
@@ -928,7 +935,9 @@ static Type *expr(Function *f, Node *n) {
         if (t->kind == FLOAT_T && is(n, "~")) error_at(p, n->tok, "invalid operand for ~");
         if (!is(n, "!")) s->type = promote(t, a);
     } else if (is(n, "?:")) {
-        value(f, a);
+        Type *condition = value(f, a);
+        if (condition->kind == RECORD_T || condition->kind == VOID_T)
+            error_at(p, a->tok, "expected a scalar condition");
         Type *x = value(f, b);
         Type *y = value(f, b->next);
         check_record(p, n, x, y);
@@ -941,7 +950,11 @@ static Type *expr(Function *f, Node *n) {
             else if (!is(n, ",")) error_at(p, n->tok, "invalid record operands");
         }
         if (x->kind == PTR_T || y->kind == PTR_T) {
-            if (one_of(n->kind, "+ - += -=")) {
+            if (is(n, "=") && x->kind != y->kind && x->kind != BOOL_T) {
+                int64_t v;
+                if (x->kind != PTR_T || !eval_integer(b, &v) || v)
+                    error_at(p, n->tok, "implicit pointer conversion requires an explicit cast");
+            } else if (one_of(n->kind, "+ - += -=")) {
                 if ((y->kind == PTR_T && !((is(n, "-") && x->kind == PTR_T) ||
                                            (is(n, "+") && x->kind != PTR_T))) ||
                     (x->kind == PTR_T && !x->base->size && !x->base->bound) ||

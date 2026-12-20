@@ -1,0 +1,173 @@
+---
+- feature: "New keywords (bool, true, false, alignas, alignof, static_assert, thread_local, constexpr, typeof, typeof_unqual, nullptr) and legacy spellings"
+  area: Syntax
+  phase: P2
+  status: implemented
+  test: tests/parse/c23/declarations.c
+- feature: "Attribute syntax"
+  area: Syntax
+  phase: P2
+  status: partial
+  test: tests/parse/c23/attributes.c
+- feature: "Standard attribute semantics (deprecated, fallthrough, maybe_unused, nodiscard, noreturn, unsequenced, reproducible)"
+  area: Semantics
+  phase: P7
+  status: pending
+- feature: "Support for duplicate attributes"
+  area: Semantics
+  phase: P7
+  status: pending
+- feature: "Type inference with `auto`"
+  area: Syntax (P2), semantics
+  phase: P7
+  status: partial
+  test: tests/run/c23.c
+- feature: "`constexpr` objects"
+  area: Semantics, constant evaluation
+  phase: P7
+  status: partial
+  test: tests/run/c23.c
+- feature: "`typeof`, `typeof_unqual`"
+  area: Syntax (P2), semantics
+  phase: P4
+  status: partial
+  test: tests/run/c23.c
+- feature: "`nullptr` and `nullptr_t`"
+  area: Semantics, bundled headers
+  phase: P4
+  status: partial
+  test: tests/run/c23.c
+- feature: "`_BitInt(N)`, `wb` and `uwb` suffixes, BITINT_MAXWIDTH"
+  area: Lexical filter, semantics, IR, runtime
+  phase: P5 (up to 64 bits), P7 (all widths)
+  status: partial
+  test: tests/parse/c23/declarations.c
+- feature: "Binary constants with `0b`"
+  area: Lexical filter
+  phase: P4
+  status: implemented
+  test: tests/run/c23.c
+- feature: "Digit separator `'`"
+  area: PP, lexical filter
+  phase: P3
+  status: partial
+  test: tests/run/c23.c
+- feature: "`u8` character constants and the type of `u8` strings"
+  area: Lexical filter, semantics
+  phase: P4
+  status: partial
+  test: tests/pp/test.rb
+- feature: "Identifiers based on UAX #31"
+  area: PP, tools/gen_unicode.rb
+  phase: P7
+  status: partial
+  test: tests/pp/test.rb
+- feature: "Empty initializer `{}`"
+  area: Syntax, semantics
+  phase: P4
+  status: partial
+  test: tests/run/aggregate.c
+- feature: "Labels before declarations and at the end of a block"
+  area: Syntax (P2), semantics
+  phase: P4
+  status: partial
+  test: tests/parse/c23/declarations.c
+- feature: "Unnamed parameters in function definitions"
+  area: Semantics
+  phase: P4
+  status: partial
+  test: tests/parse/c23/declarations.c
+- feature: "Removal of K&R syntax and the meaning of `()`"
+  area: Syntax (P2), semantics
+  phase: P4
+  status: partial
+  test: tests/parse/c23/kr.fail.c
+- feature: "`f(...)` and single-argument `va_start`"
+  area: Syntax, bundled headers, backend
+  phase: P5
+  status: partial
+  test: tests/parse/c23/declarations.c
+- feature: "Compound literals with storage-class specifiers"
+  area: Syntax (P2), semantics
+  phase: P7
+  status: partial
+  test: tests/parse/c23/declarations.c
+- feature: "Underlying types of enumerations and enumeration constants outside the range of int"
+  area: Lexical filter, syntax (P2), semantics
+  phase: P7
+  status: partial
+  test: tests/parse/c23/declarations.c
+- feature: "Improved tag compatibility"
+  area: Semantics
+  phase: P7
+  status: pending
+- feature: "Single-argument `static_assert`"
+  area: Syntax (P2), semantics
+  phase: P4
+  status: partial
+  test: tests/run/aggregate.c
+- feature: "Identical qualification of arrays and their elements"
+  area: Semantics
+  phase: P7
+  status: pending
+- feature: "Mandatory two's complement representation"
+  area: Semantics, constant evaluation
+  phase: P4
+  status: partial
+  test: tests/run/conversion.c
+- feature: "Mandatory support for variably modified types"
+  area: Semantics, IR
+  phase: P5
+  status: pending
+- feature: "`#elifdef`, `#elifndef`, `#warning`"
+  area: PP
+  phase: P3
+  status: partial
+  test: tests/pp/test.rb
+- feature: "`#embed`, `__has_embed`"
+  area: PP, lexical filter
+  phase: P3 (performance improvements in P9)
+  status: partial
+  test: tests/pp/test.rb
+- feature: "`__has_include`, `__has_c_attribute`"
+  area: PP
+  phase: P3
+  status: partial
+  test: tests/pp/test.rb
+- feature: "`__VA_OPT__`"
+  area: PP
+  phase: P3
+  status: partial
+  test: tests/run/macro.c
+- feature: "true and false in `#if`"
+  area: PP
+  phase: P3
+  status: implemented
+  test: tests/pp/test.rb
+- feature: "Removal of trigraphs"
+  area: PP
+  phase: P3
+  status: implemented
+  test: tests/pp/test.rb
+- feature: "stdbit.h, stdckdint.h"
+  area: Bundled headers, builtins
+  phase: P7
+  status: pending
+- feature: "`unreachable()` and `nullptr_t` in stddef.h"
+  area: Bundled headers
+  phase: P4
+  status: partial
+  test: tests/run/c23.c
+- feature: "Per-header `__STDC_VERSION_*_H__` macros"
+  area: Bundled headers
+  phase: P7
+  status: partial
+  test: tests/pp/test.rb
+- feature: "`#pragma STDC FENV_ROUND`, `FENV_DEC_ROUND`"
+  area: PP, IR, backend
+  phase: P10
+  status: pending
+- feature: "Decimal floating point"
+  area: All components
+  phase: P10 or later (conditional feature)
+  status: pending

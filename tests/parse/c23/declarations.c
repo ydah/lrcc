@@ -14,3 +14,7 @@ int f(int, ...) {
     end:
 }
 int varargs(...) { return 0; }
+_Bool old_style = false;
+_Thread_local _Alignas(8) int other;
+_Static_assert(_Alignof(int) > 0, "alignment");
+int g(int) { return alignof(int); }

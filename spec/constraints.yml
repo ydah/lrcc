@@ -1,0 +1,17 @@
+# N3220. This inventory covers only the listed paragraphs.
+- paragraph: 6.5.17.1p2
+  diagnostic: modifiable lvalue
+  valid: tests/run/integer.c
+  invalid: tests/sema/scope.c
+- paragraph: 6.8.7.3p1
+  diagnostic: continue outside
+  valid: tests/run/integer.c
+  invalid: tests/sema/scope.c
+- paragraph: 6.8.7.4p1
+  diagnostic: break outside
+  valid: tests/run/switch.c
+  invalid: tests/sema/scope.c
+- paragraph: 6.8.7.5p1
+  diagnostic: must return a value
+  valid: tests/run/return.c
+  invalid: tests/sema/return.c

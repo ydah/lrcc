@@ -14,6 +14,7 @@ static Type void_type = {.kind = VOID_T};
 static Type long_double_type = {.kind = OPAQUE_T, .size = 16, .align = 16};
 static Type va_record = {.kind = RECORD_T, .size = 24, .align = 8};
 static Type va_list_type = {.kind = ARRAY_T, .size = 24, .align = 8, .base = &va_record};
+static Type uchar_type = {.kind = INT_T, .size = 1, .align = 1, .unsig = true};
 static Type char_type = {.kind = INT_T, .size = 1, .align = 1};
 static Type *expr(Function *, Node *);
 static void initialize(Function *, Type *, Node *, int, Init ***);
@@ -592,12 +593,13 @@ static Type *enumeration(Function *f, Node *n) {
 static Object *string_object(Parser *p, Node *n) {
     Unit *unit = p->sema;
     Object *o = alloc_mem(&p->unit, sizeof(Object));
-    int size = literal_bytes(p, n, &o->bytes) + 1;
+    bool utf8 = false;
+    int size = literal_bytes(p, n, &o->bytes, &utf8) + 1;
     char name[40];
     int len = snprintf(name, sizeof name, "L.lrcc.str.%d", ++unit->literal_count);
     o->name = intern(p, name, len);
     o->type = alloc_mem(&p->unit, sizeof(Type));
-    *o->type = (Type){.kind = ARRAY_T, .size = size, .align = 1, .base = &char_type};
+    *o->type = (Type){.kind = ARRAY_T, .size = size, .align = 1, .base = utf8 ? &uchar_type : &char_type};
     o->local = o->defined = o->readonly = true;
     o->next = unit->private_data;
     unit->private_data = o;
@@ -831,10 +833,10 @@ static Type *expr(Function *f, Node *n) {
         s->type = number(f, n, s);
     } else if (is(n, "char")) {
         unsigned char *data;
-        int count = literal_bytes(p, n, &data);
+        int count = literal_bytes(p, n, &data, NULL);
         if (count != 1) error_at(p, n->tok, "expected a single character");
         s->value = data[0];
-        if (n->tok->text[0] == 'u') s->type = &char_type;
+        if (n->tok->text[0] == 'u') s->type = &uchar_type;
         else s->value = (signed char)data[0];
     } else if (is(n, "string")) {
         s->obj = string_object(p, n);
@@ -1023,7 +1025,7 @@ static void initialize(Function *f, Type *t, Node *n, int off, Init ***tail) {
     }
     if (t->kind == ARRAY_T && t->base->size == 1 && is(n, "string")) {
         unsigned char *data;
-        int len = literal_bytes(f->p, n, &data);
+        int len = literal_bytes(f->p, n, &data, NULL);
         if (!t->size) t->size = len + 1;
         if (t->size < len) error_at(f->p, n->tok, "initializer string is too long");
         for (int i = 0; i < t->size && i < len; i++) {

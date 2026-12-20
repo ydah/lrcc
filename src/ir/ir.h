@@ -142,7 +142,7 @@ void fold_constants(Function *);
 void lower(Function *, Node *params, Node *body);
 void emit_x86(Function *);
 void emit_object(Parser *, Object *);
-int literal_bytes(Parser *, Node *, unsigned char **);
+int literal_bytes(Parser *, Node *, unsigned char **, bool *);
 int64_t convert_integer(Type *, int64_t);
 bool fold_binary(const char *, Type *, int64_t, int64_t, int64_t *);
 bool eval_integer(Node *, int64_t *);

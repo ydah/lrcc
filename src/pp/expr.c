@@ -41,7 +41,10 @@ static uintmax_t character(Expr *e, Token *t, const char *s) {
             if (base == 16) ++s;
             char *end;
             value = strtoumax(s, &end, base);
+            uintmax_t max = t->text[0] == '\'' || t->text[1] == '8' ? UINT8_MAX :
+                            t->text[0] == 'u' ? UINT16_MAX : UINT32_MAX;
             if (s == end) error_at(e->pp->p, t, "invalid escape");
+            else if (value > max) error_at(e->pp->p, t, "escape sequence out of range");
             s = end;
         }
     }

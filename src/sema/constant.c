@@ -18,20 +18,36 @@ static unsigned escape(Parser *p, Node *n, const char **cursor) {
         else if (c == 'x') {
             if (!isxdigit((unsigned char)*str)) error_at(p, n->tok, "invalid hex escape");
             c = 0;
-            while (isxdigit((unsigned char)*str)) c = c * 16 + digit(*str++);
+            while (isxdigit((unsigned char)*str)) {
+                if (c <= UINT8_MAX) c = c * 16 + digit(*str);
+                str++;
+            }
         } else if (c >= '0' && c <= '7') {
             c -= '0';
             for (int i = 0; i < 2 && *str >= '0' && *str <= '7'; i++)
                 c = c * 8 + digit(*str++);
         } else error_at(p, n->tok, "unknown escape sequence");
     }
+    if (c > UINT8_MAX) error_at(p, n->tok, "escape sequence out of range");
     *cursor = str;
     return c;
 }
 
-int literal_bytes(Parser *p, Node *n, unsigned char **bytes) {
-    size_t size = strlen(n->tok->text) + 1;
-    for (Node *s = n->child; s; s = s->next) size += strlen(s->tok->text);
+int literal_bytes(Parser *p, Node *n, unsigned char **bytes, bool *utf8) {
+    size_t size = 1;
+    const char *prefix = NULL;
+    for (Node *s = n; s; s = s == n ? n->child : s->next) {
+        const char *str = s->tok->text;
+        size += strlen(str);
+        if (*str == '"' || *str == '\'') continue;
+        if (prefix && strncmp(prefix, str, 2)) {
+            error_at(p, s->tok, "incompatible string literal prefixes");
+            *bytes = alloc_mem(&p->unit, 1);
+            return 0;
+        }
+        prefix = str;
+    }
+    if (utf8) *utf8 = prefix && prefix[1] == '8';
     *bytes = alloc_mem(&p->unit, size);
     int len = 0;
     for (Node *s = n; s; s = s == n ? n->child : s->next) {

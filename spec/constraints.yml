@@ -23,6 +23,9 @@
   invalid: tests/sema/literals.c
 - paragraph: 6.4.4.5p9
   summary: Range of octal and hexadecimal character escapes
+  diagnostic: escape sequence out of range
+  valid: tests/run/literals.c
+  invalid: tests/sema/literals.c
 - paragraph: 6.4.4.5p10
   summary: Single-character requirement for UTF character constants
   diagnostic: expected a single character
@@ -30,6 +33,9 @@
   invalid: tests/sema/literals.c
 - paragraph: 6.4.5p2
   summary: Matching prefixes on adjacent prefixed strings
+  diagnostic: incompatible string literal prefixes
+  valid: tests/run/literals.c
+  invalid: tests/sema/literals.c
 - paragraph: 6.5.2p2
   summary: Visible object or function declaration for identifier
   diagnostic: undeclared identifier

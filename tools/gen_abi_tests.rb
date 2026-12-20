@@ -35,7 +35,7 @@ module Abi
   def self.mixed_value(rng, index)
     return value(rng) if index.odd?
     single = index % 4 == 0
-    # An odd numerator keeps the fraction exact and exercises double-only precision.
+    # Use at most 16 or 40 significant bits so both types represent their inputs exactly.
     limit = 1 << (single ? 15 : 39)
     number = (2 * rng.rand(-limit...limit) + 1).fdiv(1 << rng.rand(1..12))
     Value.new(single ? "float" : "double", single ? "#{number}f" : number.to_s,

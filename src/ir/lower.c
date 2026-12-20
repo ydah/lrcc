@@ -37,6 +37,21 @@ static int store(Function *f, Type *t, int addr, int value) {
 
 static int expr(Function *, Node *);
 
+static int convert(Function *f, int v, Type *from, Type *to) {
+    if (to == from || to->kind == VOID_T) return v;
+    Inst *i = emit(f, "cast", to, v, 0);
+    i->from = from;
+    return i->dest;
+}
+
+static int converted(Function *f, Node *n, Type *to) {
+    return convert(f, expr(f, n), type(n), to);
+}
+
+static int condition(Function *f, Node *n) {
+    return type(n)->kind == FLOAT_T ? converted(f, n, &bool_type) : expr(f, n);
+}
+
 static int scale(Function *f, int v, int size) {
     return size == 1 ? v : emit(f, "*", &long_type, v, constant(f, &long_type, size))->dest;
 }
@@ -67,13 +82,12 @@ static int conditional(Function *f, Node *n) {
     int no = ++f->labels, end = ++f->labels;
     int slot = local(f, ++f->slots);
     bool logical = !is(n, "?:");
-    branch(f, is(n, "||") ? "jnz" : "jz", expr(f, a), no);
-    int yes = expr(f, b);
-    if (logical) yes = emit(f, "bool", &int_type, yes, 0)->dest;
+    branch(f, is(n, "||") ? "jnz" : "jz", condition(f, a), no);
+    int yes = converted(f, b, logical ? &bool_type : t);
     store(f, t, slot, yes);
     branch(f, "jmp", 0, end);
     branch(f, "label", 0, no);
-    int other = logical ? constant(f, &int_type, is(n, "||")) : expr(f, b->next);
+    int other = logical ? constant(f, &int_type, is(n, "||")) : converted(f, b->next, t);
     store(f, t, slot, other);
     branch(f, "label", 0, end);
     return emit(f, "load", t, slot, 0)->dest;
@@ -88,17 +102,29 @@ static int expr(Function *f, Node *n) {
     }
     if (!a || is(n, "sizeof") || is(n, "alignof")) return constant(f, t, sem(n)->value);
     if (is(n, "addr")) return address(f, a);
-    if (is(n, "cast")) return emit(f, "cast", t, expr(f, b), 0)->dest;
+    if (is(n, "cast")) return converted(f, b, t);
+    if (is(n, "!")) return emit(f, "!", t, condition(f, a), 0)->dest;
     if (is(n, "call")) {
         int count = 0;
         for (Node *arg = b->child; arg; arg = arg->next) count++;
         int *args = alloc_mem(&f->p->function, sizeof(int) * (count + 1));
+        Type **types = alloc_mem(&f->p->function, sizeof(Type *) * (count + 1));
+        Type *fn = type(a);
         int k = 0;
-        for (Node *arg = b->child; arg; arg = arg->next) args[k++] = expr(f, arg);
+        for (Node *arg = b->child; arg; arg = arg->next, k++) {
+            Type *at = type(arg);
+            if (k < fn->arity) at = fn->params[k];
+            else if (at->kind == FLOAT_T) at = &double_type;
+            else if (at->kind == ARRAY_T) at = &long_type;
+            else if (at->size < 4) at = &int_type;
+            types[k] = at;
+            args[k] = converted(f, arg, at);
+        }
         Inst *i = emit(f, "call", t, 0, 0);
         i->name = sem(a)->obj->name;
         i->imm = count;
         i->args = args;
+        i->arg_types = types;
         return i->dest;
     }
     if (is(n, "?:") || is(n, "&&") || is(n, "||")) return conditional(f, n);
@@ -106,6 +132,7 @@ static int expr(Function *f, Node *n) {
         int addr = address(f, a);
         int old = emit(f, "load", t, addr, 0)->dest;
         int step = constant(f, &int_type, t->kind == PTR_T ? t->base->size : 1);
+        if (t->kind == FLOAT_T) step = convert(f, step, &int_type, t);
         int next = emit(f, strchr(n->kind, '+') ? "+" : "-", t, old, step)->dest;
         int result = store(f, t, addr, next);
         return !strncmp(n->kind, "post", 4) ? old : result;
@@ -115,7 +142,7 @@ static int expr(Function *f, Node *n) {
     bool assign = op[len - 1] == '=' && !is(n, "==") && !is(n, "!=") &&
                   !is(n, "<=") && !is(n, ">=");
     int addr = assign ? address(f, a) : 0;
-    if (is(n, "=")) return store(f, t, addr, expr(f, b));
+    if (is(n, "=")) return store(f, t, addr, converted(f, b, t));
     if (assign) op = intern(f->p, op, len - 1);
     int x = assign ? emit(f, "load", t, addr, 0)->dest : expr(f, a);
     if (is(n, "pos")) return x;
@@ -133,8 +160,13 @@ static int expr(Function *f, Node *n) {
         if (xp) y = scale(f, y, tx->base->size);
         if (yp) x = scale(f, x, ty->base->size);
     }
-    int result = emit(f, op, sem(n)->op_type, x, y)->dest;
-    return assign ? store(f, t, addr, result) : result;
+    Type *calc = sem(n)->op_type;
+    if (calc->kind == FLOAT_T) {
+        x = convert(f, x, tx, calc);
+        y = convert(f, y, ty, calc);
+    }
+    int result = emit(f, op, calc, x, y)->dest;
+    return assign ? store(f, t, addr, convert(f, result, calc, t)) : result;
 }
 
 static void stmt(Function *f, Node *n) {
@@ -155,18 +187,18 @@ static void stmt(Function *f, Node *n) {
                         int offset = constant(f, &long_type, i->offset);
                         ptr = emit(f, "+", &long_type, addr, offset)->dest;
                     }
-                    int v = i->expr ? expr(f, i->expr) : constant(f, i->type, i->value);
+                    int v = i->expr ? converted(f, i->expr, i->type) : constant(f, i->type, i->value);
                     store(f, i->type, ptr, v);
                 }
             }
         }
     } else if (is(n, "return")) {
-        emit(f, "ret", NULL, a ? expr(f, a) : 0, 0);
+        emit(f, "ret", NULL, a ? converted(f, a, f->result) : 0, 0);
     } else if (is(n, "expr")) {
         if (a) expr(f, a);
     } else if (is(n, "if")) {
         int no = ++f->labels, end = ++f->labels;
-        branch(f, "jz", expr(f, a), no);
+        branch(f, "jz", condition(f, a), no);
         stmt(f, b);
         if (b->next) branch(f, "jmp", 0, end);
         branch(f, "label", 0, no);
@@ -207,12 +239,12 @@ static void stmt(Function *f, Node *n) {
             else if (!is(a, "empty")) expr(f, a);
         }
         branch(f, "label", 0, head);
-        if (is(n, "while")) branch(f, "jz", expr(f, a), f->next_break);
-        if (is(n, "for") && !is(b, "empty")) branch(f, "jz", expr(f, b), f->next_break);
+        if (is(n, "while")) branch(f, "jz", condition(f, a), f->next_break);
+        if (is(n, "for") && !is(b, "empty")) branch(f, "jz", condition(f, b), f->next_break);
         stmt(f, is(n, "for") ? b->next->next : is(n, "do") ? a : b);
         branch(f, "label", 0, f->next_continue);
         if (is(n, "for") && !is(b->next, "empty")) expr(f, b->next);
-        if (is(n, "do")) branch(f, "jnz", expr(f, b), head);
+        if (is(n, "do")) branch(f, "jnz", condition(f, b), head);
         else branch(f, "jmp", 0, head);
         branch(f, "label", 0, f->next_break);
         f->next_break = old_break;
@@ -242,10 +274,11 @@ void lower(Function *f, Node *params, Node *body) {
     int index = 0;
     for (Node *param = params->child; param; param = param->next, index++) {
         Node *spec = param->child;
-        if (!spec || !spec->next) continue;
-        Object *o = sem(spec->next)->obj;
-        Inst *i = emit(f, "param", o->type, 0, 0);
-        i->dest = o->slot;
+        if (!spec || (!spec->next && is(spec->child, "void"))) continue;
+        Object *o = spec->next ? sem(spec->next)->obj : NULL;
+        Type *pt = o ? o->type : f->params[index];
+        Inst *i = emit(f, "param", pt, 0, 0);
+        if (o) i->dest = o->slot;
         i->imm = index;
     }
     stmt(f, body);

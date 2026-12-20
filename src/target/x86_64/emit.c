@@ -5,7 +5,8 @@
 static const char *arg_regs[] = {"%rdi", "%rsi", "%rdx", "%rcx", "%r8", "%r9"};
 
 static void normalize(FILE *out, Type *t) {
-    if (t->kind == BOOL_T) fputs("\ttestq %rax, %rax\n\tsetne %al\n\tmovzbl %al, %eax\n", out);
+    if (t->kind == FLOAT_T && t->size == 4) fputs("\tmovl %eax, %eax\n", out);
+    else if (t->kind == BOOL_T) fputs("\ttestq %rax, %rax\n\tsetne %al\n\tmovzbl %al, %eax\n", out);
     else if (t->size == 1) fputs(t->unsig ? "\tmovzbq %al, %rax\n" : "\tmovsbq %al, %rax\n", out);
     else if (t->size == 2) fputs(t->unsig ? "\tmovzwq %ax, %rax\n" : "\tmovswq %ax, %rax\n", out);
     else if (t->size == 4) fputs(t->unsig ? "\tmovl %eax, %eax\n" : "\tcltq\n", out);
@@ -45,20 +46,38 @@ static void binary(FILE *out, Inst *i) {
     }
 }
 
+typedef struct {
+    int gp, vec, stack;
+} Arguments;
+
+// Negative locations denote successive eight-byte stack arguments.
+static int location(Arguments *args, Type *t) {
+    if (t->kind == FLOAT_T) {
+        if (args->vec < 8) return args->vec++;
+    } else if (args->gp < 6) return args->gp++;
+    return -(++args->stack);
+}
+
 static void call(Function *f, Inst *i) {
     FILE *out = f->p->out;
     int count = (int)i->imm;
-    int stack = count > 6 ? count - 6 : 0;
-    if (stack % 2) fputs("\tsubq $8, %rsp\n", out);
-    for (int k = count - 1; k >= 6; k--)
-        fprintf(out, "\tpushq -%d(%%rbp)\n", i->args[k] * 8);
-    for (int k = 0; k < count && k < 6; k++)
-        fprintf(out, "\tmovq -%d(%%rbp), %s\n", i->args[k] * 8, arg_regs[k]);
-    fprintf(out, "\txorl %%eax, %%eax\n\tcall %s%s\n", f->p->darwin ? "_" : "", i->name);
-    if (stack) fprintf(out, "\taddq $%d, %%rsp\n", (stack + stack % 2) * 8);
+    Arguments args = {0};
+    int *loc = alloc_mem(&f->p->function, (count + 1) * sizeof(int));
+    for (int k = 0; k < count; k++) loc[k] = location(&args, i->arg_types[k]);
+    if (args.stack % 2) fputs("\tsubq $8, %rsp\n", out);
+    for (int k = count - 1; k >= 0; k--) {
+        int off = i->args[k] * 8;
+        if (loc[k] < 0) fprintf(out, "\tpushq -%d(%%rbp)\n", off);
+        else if (i->arg_types[k]->kind == FLOAT_T)
+            fprintf(out, "\tmovq -%d(%%rbp), %%xmm%d\n", off, loc[k]);
+        else fprintf(out, "\tmovq -%d(%%rbp), %s\n", off, arg_regs[loc[k]]);
+    }
+    fprintf(out, "\tmovl $%d, %%eax\n\tcall %s%s\n", args.vec, f->p->darwin ? "_" : "", i->name);
+    if (args.stack) fprintf(out, "\taddq $%d, %%rsp\n", (args.stack + args.stack % 2) * 8);
+    if (i->type->kind == FLOAT_T) fputs("\tmovq %xmm0, %rax\n", out);
 }
 
-static void instruction(Function *f, Inst *i) {
+static void instruction(Function *f, Inst *i, Arguments *params) {
     FILE *out = f->p->out;
     const char *op = i->op;
     if (i->a) fprintf(out, "\tmovq -%d(%%rbp), %%rax\n", i->a * 8);
@@ -68,6 +87,7 @@ static void instruction(Function *f, Inst *i) {
     } else if (!strcmp(op, "ret")) {
         if (!i->a) fputs("\txorl %eax, %eax\n", out);
         normalize(out, f->result);
+        if (f->result->kind == FLOAT_T) fputs("\tmovq %rax, %xmm0\n", out);
         fputs("\tleave\n\tret\n", out);
         return;
     } else if (!strcmp(op, "label")) {
@@ -78,9 +98,10 @@ static void instruction(Function *f, Inst *i) {
         fprintf(out, "\t%s L.%s.%d\n", op, f->name, (int)i->imm);
         return;
     } else if (!strcmp(op, "param")) {
-        int k = (int)i->imm;
-        if (k < 6) fprintf(out, "\tmovq %s, %%rax\n", arg_regs[k]);
-        else fprintf(out, "\tmovq %d(%%rbp), %%rax\n", (k - 4) * 8);
+        int k = location(params, i->type);
+        if (k < 0) fprintf(out, "\tmovq %d(%%rbp), %%rax\n", (1 - k) * 8);
+        else if (i->type->kind == FLOAT_T) fprintf(out, "\tmovq %%xmm%d, %%rax\n", k);
+        else fprintf(out, "\tmovq %s, %%rax\n", arg_regs[k]);
     } else if (!strcmp(op, "call")) {
         call(f, i);
     } else if (!strcmp(op, "alloca")) {
@@ -111,12 +132,15 @@ static void instruction(Function *f, Inst *i) {
         case 8: fputs("\tmovq %rax, (%rcx)\n", out); break;
         default: assert(0);
         }
-    } else if (!strcmp(op, "neg")) fputs("\tnegq %rax\n", out);
+    } else if (!strcmp(op, "cast")) {
+        if (i->from->kind == FLOAT_T || i->type->kind == FLOAT_T) emit_float_cast(out, i);
+    } else if (i->type->kind == FLOAT_T) emit_float_op(out, i);
+    else if (!strcmp(op, "neg")) fputs("\tnegq %rax\n", out);
     else if (!strcmp(op, "~")) fputs("\tnotq %rax\n", out);
-    else if (!strcmp(op, "!") || !strcmp(op, "bool")) {
+    else if (!strcmp(op, "!")) {
         fputs("\ttestq %rax, %rax\n", out);
-        fprintf(out, "\tset%s %%al\n\tmovzbl %%al, %%eax\n", *op == '!' ? "e" : "ne");
-    } else if (strcmp(op, "cast")) binary(out, i);
+        fputs("\tsete %al\n\tmovzbl %al, %eax\n", out);
+    } else binary(out, i);
     if (strcmp(op, "store")) normalize(out, i->type);
     fprintf(out, "\tmovq %%rax, -%d(%%rbp)\n", i->dest * 8);
 }
@@ -150,6 +174,7 @@ void emit_x86(Function *f) {
     fprintf(out, "%s%s:\n", prefix, f->name);
     fputs("\tpushq %rbp\n\tmovq %rsp, %rbp\n", out);
     fprintf(out, "\tsubq $%d, %%rsp\n", (f->slots * 8 + 15) & ~15);
-    for (Inst *i = f->first; i; i = i->next) instruction(f, i);
+    Arguments params = {0};
+    for (Inst *i = f->first; i; i = i->next) instruction(f, i, &params);
     if (!f->p->darwin) fprintf(out, "\t.size %s, .-%s\n", f->name, f->name);
 }

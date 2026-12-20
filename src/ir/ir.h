@@ -18,10 +18,11 @@ typedef struct Member {
 } Member;
 
 struct Type {
-    enum { VOID_T, BOOL_T, INT_T, PTR_T, ARRAY_T, FUNC_T, RECORD_T, OPAQUE_T } kind;
+    enum { VOID_T, BOOL_T, INT_T, FLOAT_T, PTR_T, ARRAY_T, FUNC_T, RECORD_T, OPAQUE_T } kind;
     int size, align;
     bool unsig, is_union, variadic, opaque_params;
     int arity;
+    Type **params;
     Member *members;
     Type *base;
 };
@@ -75,6 +76,7 @@ typedef struct Inst {
     int dest, a, b;
     int64_t imm;
     int *args;
+    Type *from, **arg_types;
     struct Inst *next;
 } Inst;
 
@@ -82,7 +84,7 @@ typedef struct {
     Parser *p;
     const char *name;
     bool local;
-    Type *result;
+    Type *result, **params;
     Object *objects;
     Label *named_labels;
     Sem *current_switch;
@@ -90,7 +92,9 @@ typedef struct {
     Inst *first, *last;
 } Function;
 
-extern Type int_type, long_type;
+extern Type int_type, long_type, bool_type, double_type;
+void emit_float_op(FILE *, Inst *);
+void emit_float_cast(FILE *, Inst *);
 void fold_constants(Function *);
 void lower(Function *, Node *params, Node *body);
 void emit_x86(Function *);

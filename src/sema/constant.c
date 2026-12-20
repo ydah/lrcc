@@ -83,6 +83,7 @@ bool fold_binary(const char *op, Type *t, int64_t lhs, int64_t rhs, int64_t *val
 }
 
 bool eval_integer(Node *n, int64_t *v) {
+    if (type(n)->kind == FLOAT_T) return false;
     Node *a = n->child;
     if (is(n, "number") || is(n, "char") || is(n, "true") || is(n, "false") ||
         is(n, "nullptr") || is(n, "sizeof") || is(n, "alignof")) {

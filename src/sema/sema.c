@@ -7,7 +7,9 @@ Type int_type = {.kind = INT_T, .size = 4, .align = 4};
 Type long_type = {.kind = INT_T, .size = 8, .align = 8};
 static Type uint_type = {.kind = INT_T, .size = 4, .align = 4, .unsig = true};
 static Type ulong_type = {.kind = INT_T, .size = 8, .align = 8, .unsig = true};
-static Type bool_type = {.kind = BOOL_T, .size = 1, .align = 1, .unsig = true};
+Type double_type = {.kind = FLOAT_T, .size = 8, .align = 8};
+static Type float_type = {.kind = FLOAT_T, .size = 4, .align = 4};
+Type bool_type = {.kind = BOOL_T, .size = 1, .align = 1, .unsig = true};
 static Type void_type = {.kind = VOID_T};
 static Type opaque_type = {.kind = OPAQUE_T};
 static Type char_type = {.kind = INT_T, .size = 1, .align = 1};
@@ -60,7 +62,8 @@ static Type *base_type(Function *f, Node *specs) {
         if (is(s, "enum")) return enumeration(f, s);
         if (is(s, "typeof") || is(s, "typeof_unqual")) return expr(f, s->child);
         if (is(s, "void")) return &void_type;
-        if (is(s, "float") || is(s, "double")) return &opaque_type;
+        if (is(s, "float")) return &float_type;
+        if (is(s, "double")) return has(specs, "long") ? &opaque_type : &double_type;
         if (is(s, "bool") || is(s, "_Bool")) return &bool_type;
         if (is(s, "char")) size = 1;
         else if (is(s, "short")) size = 2;
@@ -84,13 +87,28 @@ static Type *base_type(Function *f, Node *specs) {
     return t;
 }
 
-static Type *integer(Parser *p, Node *n, Sem *s) {
+static Type *number(Parser *p, Node *n, Sem *s) {
     const char *str = n->tok->text;
     char *buf = alloc_mem(&p->function, strlen(str) + 1);
     size_t len = 0;
     for (; *str; str++) if (*str != '\'') buf[len++] = *str;
     bool binary = buf[0] == '0' && (buf[1] == 'b' || buf[1] == 'B');
     char *end;
+    bool hex = buf[0] == '0' && (buf[1] == 'x' || buf[1] == 'X');
+    if (strpbrk(buf, hex ? ".pP" : ".eE")) {
+        bool single = buf[len-1] == 'f' || buf[len-1] == 'F';
+        if (single) {
+            float v = strtof(buf, &end);
+            memcpy(&s->value, &v, sizeof v);
+            if (*end == 'f' || *end == 'F') end++;
+        } else {
+            double v = strtod(buf, &end);
+            memcpy(&s->value, &v, sizeof v);
+        }
+        if (*end || end == buf || (hex && !strpbrk(buf, "pP")))
+            error_at(p, n->tok, "invalid or unsupported floating constant");
+        return single ? &float_type : &double_type;
+    }
     errno = 0;
     uint64_t v = strtoull(buf + (binary ? 2 : 0), &end, binary ? 2 : 0);
     if (errno || end == buf + (binary ? 2 : 0))
@@ -118,22 +136,26 @@ static Type *declarator(Function *f, Node *d, Type *t, Node **id) {
             if (t->kind == ARRAY_T || t->kind == FUNC_T)
                 error_at(f->p, d->tok, "invalid function return type");
             t = derived(f, t, FUNC_T, 0);
-            for (Node *param = d->child->next->child; param; param = param->next) {
+            Node *params = d->child->next->child;
+            int count = 0;
+            for (Node *param = params; param; param = param->next) count++;
+            t->params = alloc_mem(&f->p->unit, (count + 1) * sizeof(Type *));
+            for (Node *param = params; param; param = param->next) {
+                Node *spec = param->child;
                 if (is(param, "...")) t->variadic = true;
-                else if (!param->child->next && has(param->child, "void")) {
+                else if (!spec->next && has(spec, "void")) {
                     if (t->arity || param->next)
                         error_at(f->p, param->tok, "void must be the only parameter");
                 } else {
-                    Node *spec = param->child;
+                    Type *pt = &long_type;
                     if (!spec->next || is(spec->next, "id")) {
-                        for (Node *s = spec->child; s; s = s->next) {
-                            Object *alias = is(s, "typename") ? lookup(f, s) : NULL;
-                            if (is(s, "float") || is(s, "double") || is(s, "struct") || is(s, "union") ||
-                                (alias && (alias->type->kind == OPAQUE_T || alias->type->kind == RECORD_T)))
-                                t->opaque_params = true;
-                        }
+                        if (has(spec, "struct") || has(spec, "union")) t->opaque_params = true;
+                        else if (!has(spec, "enum")) pt = base_type(f, spec);
+                        if (pt->kind == OPAQUE_T || pt->kind == RECORD_T)
+                            t->opaque_params = true;
+                        if (pt->kind == ARRAY_T) pt = pointer(f, pt->base);
                     }
-                    t->arity++;
+                    t->params[t->arity++] = pt;
                 }
             }
         } else if (is(d, "array")) {
@@ -194,6 +216,8 @@ static Object *bind(Function *f, Node *d, Type *t, Node *specs, bool definition)
 static Type *promote(Type *t) { return t->size < 4 ? &int_type : t; }
 
 static Type *common(Type *x, Type *y) {
+    if (x->kind == FLOAT_T || y->kind == FLOAT_T)
+        return x == &double_type || y == &double_type ? &double_type : &float_type;
     x = promote(x);
     y = promote(y);
     if (x->size != y->size) return x->size > y->size ? x : y;
@@ -344,7 +368,7 @@ static Type *expr(Function *f, Node *n) {
     Node *a = n->child, *b = a ? a->next : NULL;
     Sem *s = annotate(f, n);
     if (is(n, "number")) {
-        s->type = integer(p, n, s);
+        s->type = number(p, n, s);
     } else if (is(n, "char")) {
         unsigned char *data;
         int count = literal_bytes(p, n, &data);
@@ -423,6 +447,7 @@ static Type *expr(Function *f, Node *n) {
         modifiable(p, a);
     } else if (one_of(n->kind, "pos neg ~ !")) {
         Type *t = value(f, a);
+        if (t->kind == FLOAT_T && is(n, "~")) error_at(p, n->tok, "invalid operand for ~");
         if (!is(n, "!")) s->type = promote(t);
     } else if (is(n, "?:")) {
         value(f, a);
@@ -442,6 +467,9 @@ static Type *expr(Function *f, Node *n) {
             } else if (!one_of(n->kind, "= , == != < <= > >= && ||"))
                 error_at(p, n->tok, "invalid operands for pointer operation");
         }
+        if ((x->kind == FLOAT_T || y->kind == FLOAT_T) &&
+            one_of(n->kind, "% %= & &= | |= ^ ^= << <<= >> >>="))
+            error_at(p, n->tok, "invalid operands for floating-point operation");
         s->op_type = common(x, y);
         if (one_of(n->kind, "= += -= *= /= %= <<= >>= &= ^= |=")) {
             modifiable(p, a);
@@ -528,6 +556,35 @@ static void reserve(Function *f, Object *o, Node *d) {
     o->slot = f->slots;
 }
 
+static int64_t float_initializer(Function *f, Init *init, bool exact) {
+    Node *n = init->expr;
+    bool neg = is(n, "neg");
+    if (neg || is(n, "pos")) n = n->child;
+    int64_t bits = 0;
+    double value;
+    if (type(n)->kind == FLOAT_T && (is(n, "number") || (is(n, "id") &&
+        sem(n)->obj && sem(n)->obj->constant))) {
+        if (type(n)->size == 4) {
+            float single;
+            memcpy(&single, &sem(n)->value, sizeof single);
+            value = single;
+        } else memcpy(&value, &sem(n)->value, sizeof value);
+    } else if (eval_integer(n, &bits)) {
+        value = type(n)->unsig ? (double)(uint64_t)bits : (double)bits;
+    } else {
+        error_at(f->p, n->tok, "unsupported floating constant expression");
+        return 0;
+    }
+    if (neg) value = -value;
+    if (init->type->size == 4) {
+        float single = (float)value;
+        if (exact && single != value) error_at(f->p, n->tok, "initializer not exactly representable");
+        bits = 0;
+        memcpy(&bits, &single, sizeof single);
+    } else memcpy(&bits, &value, sizeof value);
+    return bits;
+}
+
 static void declaration(Function *f, Node *n) {
     Node *specs = n->child;
     Type *t = base_type(f, specs);
@@ -554,9 +611,13 @@ static void declaration(Function *f, Node *n) {
                 if (aggregate && o->type->size) o->bytes = alloc_mem(&f->p->unit, o->type->size);
                 for (Init *i = sem(d)->init; i; i = i->next) {
                     int64_t v = i->value;
-                    if (i->expr && !eval_integer(i->expr, &v))
-                        error_at(f->p, d->tok, "initializer is not a constant expression");
-                    v = convert_integer(i->type, v);
+                    if (i->expr && i->type->kind == FLOAT_T)
+                        v = float_initializer(f, i, has(specs, "constexpr"));
+                    else {
+                        if (i->expr && !eval_integer(i->expr, &v))
+                            error_at(f->p, d->tok, "initializer is not a constant expression");
+                        v = convert_integer(i->type, v);
+                    }
                     if (aggregate) {
                         for (int j = 0; j < i->type->size; j++)
                             o->bytes[i->offset + j] = (uint64_t)v >> (8 * j);
@@ -631,6 +692,7 @@ static void check(Function *f, Node *n, bool loop) {
         Sem *outer = f->current_switch;
         Sem *s = f->current_switch = annotate(f, n);
         s->type = promote(value(f, a));
+        if (s->type->kind != INT_T) error_at(p, n->tok, "switch requires an integer");
         check(f, b, loop);
         f->current_switch = outer;
     } else if (is(n, "case") || is(n, "default")) {
@@ -669,6 +731,7 @@ void compile_external(Parser *p, Node *n) {
     if (!fn || fn->type->kind != FUNC_T) { unsupported(p, decl); return; }
     unit->globals = f.objects;
     f.result = fn->type->base;
+    f.params = fn->type->params;
     f.name = fn->name;
     f.local = fn->local;
     Node *func = decl;

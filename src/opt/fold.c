@@ -16,7 +16,7 @@ void fold_constants(Function *f) {
     for (Inst *i = f->first; i; i = i->next) {
         Value a = values[i->a], b = values[i->b];
         int64_t result;
-        if (a.constant && b.constant && i->type &&
+        if (a.constant && b.constant && i->type && i->type->kind == INT_T &&
             fold_binary(i->op, i->type, a.value, b.value, &result)) {
             i->op = "const";
             i->imm = result;
@@ -30,7 +30,7 @@ void fold_constants(Function *f) {
             Value *v = &values[i->dest];
             assert(!v->defined);
             v->defined = true;
-            if (!strcmp(i->op, "const")) {
+            if (!strcmp(i->op, "const") && i->type->kind == INT_T) {
                 v->constant = true;
                 v->value = convert_integer(i->type, i->imm);
             }

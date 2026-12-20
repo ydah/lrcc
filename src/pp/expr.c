@@ -155,7 +155,12 @@ static long test_feature(PP *pp, Token *op, Token *arg) {
             "deprecated", "fallthrough", "maybe_unused", "nodiscard",
             "noreturn", "_Noreturn", "reproducible", "unsequenced", NULL
         };
-        if (!arg || arg->next) return 0;
+        if (ident(arg) && is(arg->next, "::") && ident(arg->next->next) && !arg->next->next->next)
+            return 0;
+        if (!ident(arg) || arg->next) {
+            error_at(pp->p, op, "expected attribute token");
+            return 0;
+        }
         for (int i = 0; attrs[i]; ++i)
             if (is(arg, attrs[i])) return 202311;
         return 0;
@@ -166,7 +171,20 @@ static long test_feature(PP *pp, Token *op, Token *arg) {
 uintmax_t pp_evaluate(PP *pp, Token *cmd, Token *t) {
     for (Token **slot = &t; *slot; slot = &(*slot)->next) {
         Token *op = *slot;
+        // The inner limit expression must see defined before its value is substituted.
+        if (is(op, "__has_embed") && is(op->next, "(")) {
+            int depth = 0;
+            do {
+                slot = &(*slot)->next;
+                depth += is(*slot, "(") - is(*slot, ")");
+            } while (depth && (*slot)->next);
+            continue;
+        }
         if (!is(op, "defined")) continue;
+        if (!is(cmd, "if") && !is(cmd, "elif")) {
+            error_at(pp->p, op, "defined in embed limit");
+            return 0;
+        }
         bool paren = is(op->next, "(");
         Token *name = paren ? op->next->next : op->next;
         if (!ident(name) || (paren && !is(name->next, ")"))) {

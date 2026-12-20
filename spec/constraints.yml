@@ -491,8 +491,14 @@
   invalid: tests/constraints/condition.c
 - paragraph: 6.10.2p4
   summary: Defined macro query result
+  diagnostic: expected macro name after defined
+  valid: tests/run/directives.c
+  invalid: tests/constraints/defined.c
 - paragraph: 6.10.2p5
   summary: Order of forms and expansion in header and resource queries
+  diagnostic: expected header name
+  valid: tests/run/directives.c
+  invalid: tests/constraints/header_expansion.c
 - paragraph: 6.10.2p6
   summary: Header query syntax and search
   diagnostic: expected header name
@@ -505,6 +511,9 @@
   invalid: tests/constraints/has_embed.c
 - paragraph: 6.10.2p9
   summary: Attribute query syntax and result
+  diagnostic: expected attribute token
+  valid: tests/run/directives.c
+  invalid: tests/constraints/attribute.c
 - paragraph: 6.10.2p10
   summary: Remaining conditional preprocessing tokens must be valid
   diagnostic: invalid preprocessing integer
@@ -522,10 +531,15 @@
   invalid: tests/constraints/embed.c
 - paragraph: 6.10.4.1p4
   summary: Implementation-defined embedding parameters and effects
+  diagnostic: unsupported embed parameter
+  valid: tests/run/directives.c
+  invalid: tests/constraints/unknown_embed.c
 - paragraph: 6.10.4.1p5
   summary: Empty resource definition
+  functional: tests/run/directives.c
 - paragraph: 6.10.4.1p6
   summary: Resource width must be divisible by element width
+  functional: tests/run/directives.c
 - paragraph: 6.10.4.2p1
   summary: Single nonnegative constant limit
   diagnostic: negative embed limit
@@ -533,6 +547,9 @@
   invalid: tests/constraints/limit.c
 - paragraph: 6.10.4.2p2
   summary: No defined token in limit
+  diagnostic: defined in embed limit
+  valid: tests/run/directives.c
+  invalid: tests/constraints/limit_defined.c
 - paragraph: 6.10.4.3p1
   summary: Single balanced suffix parameter
   diagnostic: invalid embed parameter

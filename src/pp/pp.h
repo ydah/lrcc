@@ -46,7 +46,7 @@ static inline Token *copy(PP *pp, Token *t) {
     return r;
 }
 static inline bool ident(Token *t) {
-    return t && (ident_start(*t->text) || *t->text == '\\');
+    return t && (ident_start(*t->text) || *t->text == '\\') && !strpbrk(t->text, "'\"");
 }
 Token *expand(PP *pp, Token *t);
 Token *number(PP *pp, Token *at, long value);

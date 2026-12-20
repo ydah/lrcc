@@ -131,6 +131,8 @@ Dir.mktmpdir do |dir|
     #endif
   C
   check.call("yes", "#if !__has_embed(\"data\" unknown(1))\nyes\n#endif")
+  pp.call('#if __has_embed("data" limit(defined(X)))' + "\n#endif", bad: /defined in embed limit/)
+  pp.call('#if __has_c_attribute(123)' + "\n#endif", bad: /expected attribute token/)
   pp.call("#embed \"data\" vendor::custom(1)", bad: /unsupported/)
   pp.call("#include \"not-here.h\"", bad: /not-here.h/)
 

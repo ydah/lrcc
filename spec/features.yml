@@ -96,7 +96,7 @@
   area: Lexical filter, syntax (P2), semantics
   phase: P7
   status: partial
-  test: tests/parse/c23/declarations.c
+  test: tests/run/enum.c
 - feature: "Improved tag compatibility"
   area: Semantics
   phase: P7

@@ -286,27 +286,32 @@ static Member *member(Type *t, Node *id) {
     return NULL;
 }
 
+static Object *find_tag(Function *f, Node *tag) {
+    if (is(tag, "id"))
+        for (Object *o = f->objects; o; o = o->next)
+            if (o->tag && !strcmp(o->name, tag->tok->text)) return o;
+    return NULL;
+}
+
+static void bind_tag(Function *f, Node *tag, Type *t) {
+    Object *binding = alloc_mem(&f->p->unit, sizeof(Object));
+    binding->tag = true;
+    binding->name = tag->tok->text;
+    binding->type = t;
+    binding->depth = f->depth;
+    binding->next = f->objects;
+    f->objects = binding;
+}
+
 static Type *record(Function *f, Node *n) {
     Node *tag = n->child, *fields = tag->next;
-    Object *o = NULL;
-    if (is(tag, "id")) {
-        for (o = f->objects; o; o = o->next)
-            if (o->tag && !strcmp(o->name, tag->tok->text)) break;
-        if (o && !fields) return o->type;
-    }
+    Object *o = find_tag(f, tag);
+    if (o && !fields) return o->type;
     Type *r = o && o->depth == f->depth && !o->type->size ? o->type :
               derived(f, NULL, RECORD_T, 0);
     r->is_union = is(n, "union");
     r->align = 1;
-    if (is(tag, "id") && (!o || o->type != r)) {
-        Object *binding = alloc_mem(&f->p->unit, sizeof(Object));
-        binding->tag = true;
-        binding->name = tag->tok->text;
-        binding->type = r;
-        binding->depth = f->depth;
-        binding->next = f->objects;
-        f->objects = binding;
-    }
+    if (is(tag, "id") && (!o || o->type != r)) bind_tag(f, tag, r);
     Node *last_member = NULL;
     // Keep header declarations usable through pointers until bit-field layout is available.
     for (Node *field = fields ? fields->child : NULL; field; field = field->next) {
@@ -353,21 +358,51 @@ static Type *record(Function *f, Node *n) {
 }
 
 static Type *enumeration(Function *f, Node *n) {
-    Type *t = &int_type;
-    Node *values = n->child->next;
-    if (is(values, "specs")) {
-        t = base_type(f, values);
+    Node *tag = n->child, *values = tag->next;
+    Object *prior = find_tag(f, tag);
+    if (!values) return prior ? prior->type : &int_type;
+    bool fixed = is(values, "specs");
+    Type *t = fixed ? base_type(f, values) : &int_type;
+    if (fixed) {
+        if ((t->kind != INT_T && t->kind != BOOL_T) || t->bits)
+            error_at(f->p, tag->tok, "invalid enum base");
         values = values->next;
     }
+    bool negative = false, unsigned_value = false;
+    uint64_t largest = 0;
     int64_t v = 0;
     for (Node *e = values ? values->child : NULL; e; e = e->next) {
         Node *id = e->child;
-        if (id->next) v = required_constant(f, id->next);
+        if (id->next) {
+            v = required_constant(f, id->next);
+            unsigned_value = type(id->next)->unsig;
+        }
+        bool below_zero = !unsigned_value && v < 0;
+        negative |= below_zero;
+        if (!below_zero && (uint64_t)v > largest) largest = (uint64_t)v;
+        if (fixed) {
+            if (convert_integer(t, v) != v || (below_zero && t->unsig) ||
+                (unsigned_value && v < 0 && !t->unsig))
+                error_at(f->p, id->tok, "enumerator out of range");
+        } else {
+            if (largest > INT64_MAX) t = &ulong_type;
+            else if (largest > UINT_MAX || (negative && largest > INT_MAX) ||
+                     (below_zero && v < INT_MIN) || t == &long_type) t = &long_type;
+            else if (largest > INT_MAX) t = &uint_type;
+            if (negative && largest > INT64_MAX)
+                error_at(f->p, id->tok, "enumerator out of range");
+        }
         Object *o = bind(f, id, t, n, true);
         o->constant = o->enumerator = true;
         o->value = v;
+        if (v == INT64_MAX) unsigned_value = true;
+        if (unsigned_value && v == -1 && e->next && !e->next->child->next)
+            error_at(f->p, id->tok, "enumerator out of range");
         v = (int64_t)((uint64_t)v + 1);
     }
+    if (prior && prior->depth == f->depth) {
+        if (!compatible(t, prior->type)) error_at(f->p, tag->tok, "conflicting enum base");
+    } else if (is(tag, "id")) bind_tag(f, tag, t);
     return t;
 }
 
@@ -904,6 +939,7 @@ static void check(Function *f, Node *n, bool loop) {
     Parser *p = f->p;
     Node *a = n->child, *b = a ? a->next : NULL;
     if (is(n, "empty")) return;
+    if (is(n, "enum_forward")) { enumeration(f, n); n->kind = "empty"; return; }
     if (is(n, "static_assert")) { assertion(f, n); return; }
     if (is(n, "block") || is(n, "for")) {
         Object *saved = f->objects;
@@ -974,6 +1010,7 @@ void compile_external(Parser *p, Node *n) {
     if (!p->sema) p->sema = alloc_mem(&p->unit, sizeof(Unit));
     Unit *unit = p->sema;
     Function f = {.p = p, .objects = unit->globals};
+    if (is(n, "enum_forward")) { enumeration(&f, n); unit->globals = f.objects; return; }
     if (is(n, "static_assert")) { assertion(&f, n); return; }
     if (is(n, "decl")) {
         declaration(&f, n);

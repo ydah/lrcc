@@ -4,6 +4,13 @@ static const char *suffix(Type *t) {
     return t->size == 4 ? "ss" : "sd";
 }
 
+static void compare_result(FILE *out, const char *op) {
+    if (*op == '=') fputs("\tsete %al\n\tsetnp %cl\n\tandb %cl, %al\n", out);
+    else if (*op == '!') fputs("\tsetne %al\n\tsetp %cl\n\torb %cl, %al\n", out);
+    else fputs(op[1] ? "\tsetae %al\n" : "\tseta %al\n", out);
+    fputs("\tmovzbl %al, %eax\n", out);
+}
+
 void emit_float_op(FILE *out, Inst *i) {
     const char *op = i->op;
     const char *width = suffix(i->type);
@@ -20,10 +27,7 @@ void emit_float_op(FILE *out, Inst *i) {
     }
     // Unordered comparisons set ZF, PF and CF. Reverse < and <= so both use above.
     fprintf(out, "\tucomi%s %s\n", width, *op == '<' ? "%xmm0, %xmm1" : "%xmm1, %xmm0");
-    if (*op == '=') fputs("\tsete %al\n\tsetnp %cl\n\tandb %cl, %al\n", out);
-    else if (*op == '!') fputs("\tsetne %al\n\tsetp %cl\n\torb %cl, %al\n", out);
-    else fputs(op[1] ? "\tsetae %al\n" : "\tseta %al\n", out);
-    fputs("\tmovzbl %al, %eax\n", out);
+    compare_result(out, op);
 }
 
 void emit_float_cast(FILE *out, Inst *i) {
@@ -59,4 +63,50 @@ void emit_float_cast(FILE *out, Inst *i) {
         if (from->unsig && from->size == 8) fputs("2:\n", out);
         fputs("\tmovq %xmm0, %rax\n", out);
     }
+}
+
+// Only the operands of a single operation live on the x87 register stack.
+void emit_extended(FILE *out, Inst *i) {
+    const char *op = i->op;
+    if (!strcmp(op, "cast") && !extended(i->from)) {
+        Type *src = i->from;
+        const char *load = src->kind != FLOAT_T ? "fildll" : src->size == 4 ? "flds" : "fldl";
+        fprintf(out, "\t%s -%d(%%rbp)\n", load, 8 * i->a);
+        if (src->unsig && src->size == 8) {
+            // Add 2^64 if fild interpreted the unsigned operand as negative.
+            fputs("\ttestq %rax, %rax\n\tjns 1f\n\tmovl $0x5f800000, -4(%rsp)\n"
+                  "\tfadds -4(%rsp)\n1:\n", out);
+        }
+    } else if (!strcmp(op, "cast")) {
+        Type *to = i->type;
+        fputs("\tfldt (%rax)\n", out);
+        if (to->kind == BOOL_T)
+            fputs("\tfldz\n\tfucomip %st(1), %st\n\tfstp %st(0)\n"
+                  "\tsetne %al\n\tsetp %cl\n\torb %cl, %al\n\tmovzbl %al, %eax\n", out);
+        else if (to->kind == FLOAT_T) {
+            if (extended(to)) fputs("\tfstp %st(0)\n", out);
+            else fputs(to->size == 4 ? "\tfstps -4(%rsp)\n\tmovl -4(%rsp), %eax\n" :
+                                      "\tfstpl -8(%rsp)\n\tmovq -8(%rsp), %rax\n", out);
+        } else {
+            bool high = to->unsig && to->size == 8;
+            if (high) {
+                fputs("\tmovl $0x5f000000, -4(%rsp)\n\tflds -4(%rsp)\n\tfucomip %st(1), %st\n"
+                      "\tsetbe %cl\n\tja 1f\n\tfsubs -4(%rsp)\n1:\n", out);
+            }
+            fputs("\tfisttpq -8(%rsp)\n\tmovq -8(%rsp), %rax\n", out);
+            if (high) fputs("\tshlq $63, %rcx\n\torq %rcx, %rax\n", out);
+        }
+        return;
+    } else if (!strcmp(op, "neg")) fputs("\tfldt (%rax)\n\tfchs\n", out);
+    else if (i->result_slot) {
+        fputs("\tfldt (%rax)\n\tfldt (%rcx)\n", out);
+        fprintf(out, "\tf%sp %%st, %%st(1)\n", *op == '+' ? "add" : *op == '-' ? "subr" :
+                *op == '*' ? "mul" : "divr");
+    } else {
+        fputs(*op == '<' ? "\tfldt (%rax)\n\tfldt (%rcx)\n" : "\tfldt (%rcx)\n\tfldt (%rax)\n", out);
+        fputs("\tfucomip %st(1), %st\n\tfstp %st(0)\n", out);
+        compare_result(out, op);
+        return;
+    }
+    fprintf(out, "\tleaq -%d(%%rbp), %%rax\n\tfstpt (%%rax)\n", 8 * i->result_slot);
 }

@@ -30,7 +30,10 @@ struct Type {
     int extent;
 };
 
-static inline bool indirect(Type *t) { return t->kind == RECORD_T || t->bits > 64; }
+static inline bool extended(Type *t) { return t->kind == FLOAT_T && t->size == 16; }
+static inline bool indirect(Type *t) {
+    return t->kind == RECORD_T || t->bits > 64 || extended(t);
+}
 
 static inline int width(Type *t) {
     if (t->kind != INT_T && t->kind != BOOL_T && t->kind != FLOAT_T) return 64;
@@ -139,6 +142,7 @@ typedef struct {
 
 extern Type int_type, long_type, bool_type, double_type;
 void check_declaration_attributes(Parser *, Node *, Type *);
+void emit_extended(FILE *, Inst *);
 void emit_float_op(FILE *, Inst *);
 void emit_float_cast(FILE *, Inst *);
 void fold_constants(Function *);

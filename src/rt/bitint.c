@@ -60,9 +60,9 @@ static void set_bit(uint64_t *a, int i) {
     a[i / 64] |= (uint64_t)1 << (i % 64);
 }
 
-// Convert IEEE binary32 or binary64 directly to avoid rounding twice.
-static uint64_t to_float(uint64_t *a, int bits, int negative, int fraction) {
-    int bias = fraction == 52 ? 1023 : 127;
+// Convert directly to binary32, binary64 or x87 extended to avoid rounding twice.
+static uint64_t to_float(uint64_t *a, int bits, int negative, int fraction, uint64_t *out) {
+    int bias = fraction == 63 ? 16383 : fraction == 52 ? 1023 : 127;
     int exponent = bits - 1;
     while (exponent >= 0 && !bit_at(a, exponent)) exponent--;
     if (exponent < 0) return 0;
@@ -75,16 +75,23 @@ static uint64_t to_float(uint64_t *a, int bits, int negative, int fraction) {
         for (int i = 0; !sticky && i < shift - 1; i++) sticky = bit_at(a, i);
         significand += sticky;
     }
+    if (fraction == 63) {
+        exponent += significand >> 63;
+        out[1] = (exponent + bias) | (negative << 15);
+        return significand | ((uint64_t)1 << 63);
+    }
     uint64_t sign = (uint64_t)negative << (fraction == 52 ? 63 : 31);
     if (exponent > bias) return sign | ((uint64_t)(bias * 2 + 1) << fraction);
     return sign | (((uint64_t)(exponent + bias) << fraction) + significand);
 }
 
-static int from_float(uint64_t *out, int width, uint64_t value, int fraction) {
+static int from_float(uint64_t *out, int width, const uint64_t *src, int fraction) {
+    uint64_t value = src[0];
     int bits = precision(width);
-    int negative = bit_at(&value, fraction == 52 ? 63 : 31);
-    int bias = fraction == 52 ? 1023 : 127;
-    int exponent = ((value >> fraction) & (2 * bias + 1)) - bias;
+    int bias = fraction == 63 ? 16383 : fraction == 52 ? 1023 : 127;
+    int field = fraction == 63 ? src[1] : value >> fraction;
+    int negative = (field & (2 * bias + 2)) != 0;
+    int exponent = (field & (2 * bias + 1)) - bias;
     if (exponent < 0) return 1;
     if (exponent > bias || exponent >= bits || (negative && width > 0)) return 0;
     if (width < 0 && exponent == bits - 1 &&
@@ -107,9 +114,10 @@ int __lrcc_wide(uint64_t *out, int width, const uint64_t *lhs, int source,
         return 0;
     }
     int neg_a = width < 0 && (a[n - 1] >> 63);
-    if (op == W_TO_FLOAT || op == W_TO_DOUBLE) {
+    if (op == W_TO_FLOAT || op == W_TO_DOUBLE || op == W_TO_EXTENDED) {
+        if (op == W_TO_EXTENDED) out[1] = 0;
         if (neg_a) negate(a, n);
-        *out = to_float(a, bits, neg_a, op == W_TO_FLOAT ? 23 : 52);
+        *out = to_float(a, bits, neg_a, op == W_TO_FLOAT ? 23 : op == W_TO_DOUBLE ? 52 : 63, out);
         return 1;
     }
     if (rhs && op != W_SHL && op != W_SHR) extend(b, n, rhs, width);
@@ -125,8 +133,8 @@ int __lrcc_wide(uint64_t *out, int width, const uint64_t *lhs, int source,
     }
     memset(out, 0, n * 8);
     if (op == W_CAST) memcpy(out, a, n * 8);
-    else if (op == W_FROM_FLOAT || op == W_FROM_DOUBLE) {
-        if (!from_float(out, width, *lhs, op == W_FROM_FLOAT ? 23 : 52)) return 0;
+    else if (op == W_FROM_FLOAT || op == W_FROM_DOUBLE || op == W_FROM_EXTENDED) {
+        if (!from_float(out, width, lhs, op == W_FROM_FLOAT ? 23 : op == W_FROM_DOUBLE ? 52 : 63)) return 0;
     } else if (op == W_ADD || op == W_SUB) add(out, a, b, n, op == W_SUB);
     else if (op == W_NEG) {
         memcpy(out, a, n * 8);

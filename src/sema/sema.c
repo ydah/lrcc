@@ -1,7 +1,10 @@
 #include "src/ir/ir.h"
 #include <errno.h>
+#include <float.h>
 #include <limits.h>
 #include <stdlib.h>
+
+_Static_assert(sizeof(long double) == 16 && LDBL_MANT_DIG == 64, "x87 long double required");
 
 Type int_type = {.kind = INT_T, .size = 4, .align = 4};
 Type long_type = {.kind = INT_T, .size = 8, .align = 8};
@@ -11,7 +14,7 @@ Type double_type = {.kind = FLOAT_T, .size = 8, .align = 8};
 static Type float_type = {.kind = FLOAT_T, .size = 4, .align = 4};
 Type bool_type = {.kind = BOOL_T, .size = 1, .align = 1, .unsig = true};
 static Type void_type = {.kind = VOID_T};
-static Type long_double_type = {.kind = OPAQUE_T, .size = 16, .align = 16};
+static Type long_double_type = {.kind = FLOAT_T, .size = 16, .align = 16};
 static Type va_record = {.kind = RECORD_T, .size = 24, .align = 8};
 static Type va_list_type = {.kind = ARRAY_T, .size = 24, .align = 8, .base = &va_record};
 static Type uchar_type = {.kind = INT_T, .size = 1, .align = 1, .unsig = true};
@@ -235,6 +238,14 @@ static Type *number(Function *f, Node *n, Sem *s) {
     bool hex = buf[0] == '0' && (buf[1] == 'x' || buf[1] == 'X');
     if (strpbrk(buf, hex ? ".pP" : ".eE")) {
         bool single = buf[len-1] == 'f' || buf[len-1] == 'F';
+        if (buf[len-1] == 'L' || buf[len-1] == 'l') {
+            long double v = strtold(buf, &end);
+            if (end != buf + len - 1 || (hex && !strpbrk(buf, "pP")))
+                error_at(p, n->tok, "invalid or unsupported floating constant");
+            s->limbs = alloc_mem(&p->function, 16);
+            memcpy(s->limbs, &v, 10);
+            return &long_double_type;
+        }
         if (single) {
             float v = strtof(buf, &end);
             memcpy(&s->value, &v, sizeof v);
@@ -481,6 +492,7 @@ static Type *promote(Type *t, Node *operand) {
 
 static Type *common(Type *x, Type *y) {
     if (x->kind == PTR_T || y->kind == PTR_T) return x->kind == PTR_T ? x : y;
+    if (extended(x) || extended(y)) return &long_double_type;
     if (x->kind == FLOAT_T || y->kind == FLOAT_T)
         return x == &double_type || y == &double_type ? &double_type : &float_type;
     if (x->bits || y->bits) {
@@ -1013,7 +1025,7 @@ static Type *expr(Function *f, Node *n) {
         check_va_list(f, a);
         s->type = expr(f, b);
         if (!((s->type->kind == INT_T && s->type->size >= 4) ||
-              s->type == &double_type || s->type->kind == PTR_T))
+              s->type == &double_type || extended(s->type) || s->type->kind == PTR_T))
             error_at(p, n->tok, "unsupported va_arg type");
     } else if (is(n, "call") && atomic_builtin(f, n)) {
         return s->type;
@@ -1215,14 +1227,22 @@ static void reserve(Function *f, Object *o, Node *d) {
     o->slot = f->slots;
 }
 
-static int64_t float_initializer(Function *f, Init *init, bool exact) {
+static int64_t float_initializer(Function *f, Init *init, bool exact, unsigned char *dest) {
     Node *n = init->expr;
     bool neg = type(n)->kind == FLOAT_T && is(n, "neg");
     if (neg || (type(n)->kind == FLOAT_T && is(n, "pos"))) n = n->child;
     int64_t bits = 0;
-    double value;
+    long double value;
     if (type(n)->bits > 64) {
-        if (!narrow_constant(n, init->type, &bits))
+        if (extended(init->type)) {
+            uint64_t words[BITINT_WORDS], result[2];
+            if (!eval_wide(n, type(n), words)) {
+                error_at(f->p, n->tok, "invalid floating constant expression");
+                return 0;
+            }
+            __lrcc_wide(result, width(type(n)), words, width(type(n)), NULL, W_TO_EXTENDED);
+            memcpy(dest, result, 16);
+        } else if (!narrow_constant(n, init->type, &bits))
             error_at(f->p, n->tok, "unsupported floating constant expression");
         return bits;
     }
@@ -1232,20 +1252,32 @@ static int64_t float_initializer(Function *f, Init *init, bool exact) {
             float single;
             memcpy(&single, &sem(n)->value, sizeof single);
             value = single;
-        } else memcpy(&value, &sem(n)->value, sizeof value);
+        } else if (extended(type(n))) {
+            memcpy(&value, is(n, "id") ? (void *)sem(n)->obj->bytes : (void *)sem(n)->limbs, 10);
+        } else {
+            double d;
+            memcpy(&d, &sem(n)->value, sizeof d);
+            value = d;
+        }
     } else if (eval_integer(n, &bits)) {
-        value = type(n)->unsig ? (double)(uint64_t)bits : (double)bits;
+        value = type(n)->unsig ? (long double)(uint64_t)bits : (long double)bits;
     } else {
         error_at(f->p, n->tok, "unsupported floating constant expression");
         return 0;
     }
     if (neg) value = -value;
-    if (init->type->size == 4) {
+    if (extended(init->type)) {
+        memcpy(dest, &value, 10);
+    } else if (init->type->size == 4) {
         float single = (float)value;
         if (exact && single != value) error_at(f->p, n->tok, "initializer not exactly representable");
         bits = 0;
         memcpy(&bits, &single, sizeof single);
-    } else memcpy(&bits, &value, sizeof value);
+    } else {
+        double d = (double)value;
+        if (exact && d != value) error_at(f->p, n->tok, "initializer not exactly representable");
+        memcpy(&bits, &d, sizeof d);
+    }
     return bits;
 }
 
@@ -1378,9 +1410,10 @@ static void declaration(Function *f, Node *n) {
                         continue;
                     }
                     int64_t v = i->value;
-                    if (i->expr && i->type->kind == FLOAT_T)
-                        v = float_initializer(f, i, has(specs, "constexpr"));
-                    else {
+                    if (i->expr && i->type->kind == FLOAT_T) {
+                        v = float_initializer(f, i, has(specs, "constexpr"), aggregate ? o->bytes + i->offset : NULL);
+                        if (extended(i->type)) continue;
+                    } else {
                         if (i->expr && !(type(i->expr)->bits > 64 ? narrow_constant(i->expr, i->type, &v)
                                                                  : eval_integer(i->expr, &v)))
                             error_at(f->p, d->tok, "initializer is not a constant expression");

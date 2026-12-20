@@ -25,6 +25,7 @@ static void classify(Type *t, int offset, bool integer[2]) {
 
 static Placement place(Arguments *args, Type *t, const char **gp_regs) {
     Placement loc = {.words = indirect(t) ? (t->size + 7) / 8 : 1};
+    if (extended(t)) goto spill;
     if (loc.words <= 2) {
         bool integer[2] = {false, false};
         classify(t, 0, integer);
@@ -44,6 +45,7 @@ static Placement place(Arguments *args, Type *t, const char **gp_regs) {
     }
 spill:
     // An aggregate goes entirely on the stack if either register class runs out.
+    if (t->align == 16) args->stack += args->stack % 2;
     loc.stack = args->stack + 1;
     args->stack += loc.words;
     return loc;
@@ -86,7 +88,9 @@ static Placement result(Type *type) {
 
 void return_record(Function *f) {
     FILE *out = f->p->out;
-    if (f->sret) {
+    if (extended(f->result)) {
+        fputs("\tfldt (%rax)\n", out);
+    } else if (f->sret) {
         fprintf(out, "\tmovq %%rax, %%rsi\n\tmovq -%d(%%rbp), %%rdi\n", 8 * f->sret);
         fprintf(out, "\tmovq %%rdi, %%rax\n\tmovl $%d, %%ecx\n\trep movsb\n", f->result->size);
     } else {
@@ -129,9 +133,11 @@ void emit_call(Function *f, Inst *i) {
     else fprintf(out, "\tcall %s%s\n", f->p->darwin ? "_" : "", i->name);
     if (space) fprintf(out, "\taddq $%d, %%rsp\n", space);
     if (i->type->kind == BOOL_T) fputs("\tmovzbl %al, %eax\n", out);
-    if (i->type->kind == FLOAT_T) fputs("\tmovq %xmm0, %rax\n", out);
+    if (i->type->kind == FLOAT_T && !extended(i->type)) fputs("\tmovq %xmm0, %rax\n", out);
     if (indirect(i->type)) {
-        if (!hidden) {
+        if (extended(i->type)) {
+            fprintf(out, "\tfstpt -%d(%%rbp)\n", 8 * i->result_slot);
+        } else if (!hidden) {
             Placement r = result(i->type);
             for (int k = 0; k < r.words; k++)
                 fprintf(out, "\tmovq %s, %d(%%rbp)\n", r.reg[k], 8 * (k - i->result_slot));

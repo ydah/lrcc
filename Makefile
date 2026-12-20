@@ -2,7 +2,9 @@ BUILD ?= build
 GEN := $(BUILD)/gen
 LRAMA ?= bundle exec lrama
 CFLAGS ?= -O1 -g
-WARN := -std=c17 -pedantic -Wall -Wextra
+# The compiler evaluates target constants with x87 long double.
+TARGET_ARCH := $(if $(filter Darwin,$(shell uname -s)),-arch x86_64)
+WARN := $(TARGET_ARCH) -std=c17 -pedantic -Wall -Wextra
 CPPFLAGS += -I. -I$(GEN)
 SRC := $(wildcard src/*/*.c src/target/*/*.c)
 OBJ := $(SRC:%.c=$(BUILD)/%.o) $(GEN)/parser.o
@@ -21,6 +23,8 @@ $(GEN)/parser.c: src/parse/c23.y Gemfile Gemfile.lock
 $(GEN)/parser.h $(GEN)/parser.output: $(GEN)/parser.c
 	@test -f $@ || $(MAKE) -B $(GEN)/parser.c
 
+$(OBJ): Makefile
+
 $(GEN)/parser.o: $(GEN)/parser.c $(GEN)/parser.h
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARN) -Wno-unused-parameter -MMD -MP -c -o $@ $<
 
@@ -35,11 +39,11 @@ $(BUILD)/include/%.h: include/%.h
 
 $(BUILD)/liblrcc.a: src/rt/bitint.c src/rt/bitint.h
 	@mkdir -p $(@D)
-	$(CC) $(if $(filter Darwin,$(shell uname -s)),-arch x86_64) -O2 $(WARN) -c -o $(BUILD)/bitint.o $<
+	$(CC) -O2 $(WARN) -c -o $(BUILD)/bitint.o $<
 	$(AR) rcs $@ $(BUILD)/bitint.o
 
 $(BUILD)/lrcc: $(OBJ) | $(BUILD)/liblrcc.a $(patsubst include/%,$(BUILD)/include/%,$(wildcard include/*.h))
-	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $^
+	$(CC) $(TARGET_ARCH) $(CFLAGS) $(LDFLAGS) -o $@ $^
 
 -include $(OBJ:.o=.d)
 

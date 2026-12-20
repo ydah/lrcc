@@ -33,6 +33,7 @@ static int local(Function *f, int slot) {
 
 static int temporary(Function *f, Type *t) {
     f->slots += indirect(t) ? (t->size + 7) / 8 : 1;
+    if (t->align == 16) f->slots += f->slots % 2;
     return f->slots;
 }
 
@@ -71,17 +72,26 @@ static int convert(Function *f, int v, Type *from, Type *to) {
     if (to == from || to->kind == VOID_T || to->kind == RECORD_T) return v;
     if (to->bits > 64) {
         if (from->bits == to->bits) return v;
-        int op = from->kind != FLOAT_T ? W_CAST : from->size == 4 ? W_FROM_FLOAT : W_FROM_DOUBLE;
+        int op = from->kind != FLOAT_T ? W_CAST : extended(from) ? W_FROM_EXTENDED :
+                 from->size == 4 ? W_FROM_FLOAT : W_FROM_DOUBLE;
         return wide(f, op, to, from, v, 0);
     }
     if (from->bits > 64) {
         if (to->kind == BOOL_T) return wide(f, W_BOOL, to, from, v, 0);
         if (to->kind == FLOAT_T)
-            return wide(f, to->size == 4 ? W_TO_FLOAT : W_TO_DOUBLE, to, from, v, 0);
+            return wide(f, extended(to) ? W_TO_EXTENDED : to->size == 4 ? W_TO_FLOAT : W_TO_DOUBLE, to, from, v, 0);
         return emit(f, "load", to, v, 0)->dest;
     }
     Inst *i = emit(f, "cast", to, v, 0);
+    if (extended(to)) i->result_slot = temporary(f, to);
     i->from = from;
+    return i->dest;
+}
+
+static int arithmetic(Function *f, const char *op, Type *t, int x, int y) {
+    if (t->bits > 64) return wide(f, wide_op(op), t, t, x, y);
+    Inst *i = emit(f, op, t, x, y);
+    if (extended(t) && !strpbrk(op, "=<>!")) i->result_slot = temporary(f, t);
     return i->dest;
 }
 
@@ -159,8 +169,7 @@ static int atomic_update(Function *f, const char *op, Type *t, Type *calc,
     branch(f, "label", 0, retry);
     int prev = indirect(t) ? expected : emit(f, "load", t, expected, 0)->dest;
     int left = convert(f, prev, t, calc);
-    int next = calc->bits > 64 ? wide(f, wide_op(op), calc, calc, left, rhs)
-                               : emit(f, op, calc, left, rhs)->dest;
+    int next = arithmetic(f, op, calc, left, rhs);
     int desired = convert(f, next, calc, t);
     int ok = atomic_op(f, "atomic_compare_exchange", t, addr, desired, expected);
     branch(f, "jz", ok, retry);
@@ -294,7 +303,7 @@ static int expr(Function *f, Node *n) {
         for (Node *arg = b->child; arg; arg = arg->next, k++) {
             Type *at = type(arg);
             if (k < fn->arity) at = fn->params[k];
-            else if (at->kind == FLOAT_T) at = &double_type;
+            else if (at->kind == FLOAT_T && at->size == 4) at = &double_type;
             else if (at->kind == ARRAY_T || at->kind == FUNC_T) at = &long_type;
             else if (at->kind != RECORD_T && at->size < 4 && !at->bits) at = &int_type;
             types[k] = at;
@@ -321,10 +330,9 @@ static int expr(Function *f, Node *n) {
         const char *op = strchr(n->kind, '+') ? "+" : "-";
         if (type(a)->nonatomic)
             return atomic_update(f, op, t, t, addr, step, !strncmp(n->kind, "post", 4));
-        int old = t->bits > 64 ? store(f, t, local(f, temporary(f, t)), addr, NULL)
+        int old = indirect(t) ? store(f, t, local(f, temporary(f, t)), addr, NULL)
                                : load(f, t, addr, sem(a)->field);
-        int next = t->bits > 64 ? wide(f, wide_op(op), t, t, old, step)
-                                : emit(f, op, t, old, step)->dest;
+        int next = arithmetic(f, op, t, old, step);
         int result = store(f, t, addr, next, sem(a)->field);
         return !strncmp(n->kind, "post", 4) ? old : result;
     }
@@ -346,10 +354,9 @@ static int expr(Function *f, Node *n) {
         if (t->kind == PTR_T) rhs = scale(f, rhs, t->base);
         return atomic_update(f, op, t, calc, addr, rhs, false);
     }
-    int x = assign ? (t->bits > 64 ? addr : load(f, t, addr, sem(a)->field)) : expr(f, a);
+    int x = assign ? (indirect(t) ? addr : load(f, t, addr, sem(a)->field)) : expr(f, a);
     if (is(n, "pos")) return x;
-    if (!b && t->bits > 64) return wide(f, wide_op(op), t, t, x, 0);
-    if (!b) return emit(f, op, t, x, 0)->dest;
+    if (!b) return arithmetic(f, op, t, x, 0);
     int y = expr(f, b);
     if (is(n, ",")) return y;
     Type *tx = type(a), *ty = type(b);
@@ -372,8 +379,7 @@ static int expr(Function *f, Node *n) {
         x = convert(f, x, tx, calc);
         if (!shift) y = convert(f, y, ty, calc);
     }
-    int result = calc->bits > 64 ? wide(f, wide_op(op), calc, calc, x, y)
-                                 : emit(f, op, calc, x, y)->dest;
+    int result = arithmetic(f, op, calc, x, y);
     return assign ? store(f, t, addr, convert(f, result, calc, t), sem(a)->field) : result;
 }
 

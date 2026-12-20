@@ -57,6 +57,11 @@ static int frame_size(Function *f) {
 }
 
 static void va_fetch(FILE *out, Type *type) {
+    if (extended(type)) {
+        fputs("\tmovq 8(%rax), %rcx\n\taddq $15, %rcx\n\tandq $-16, %rcx\n"
+              "\tleaq 16(%rcx), %rdx\n\tmovq %rdx, 8(%rax)\n\tmovq %rcx, %rax\n", out);
+        return;
+    }
     if (type->bits > 64) {
         if (type->size == 16)
             fputs("\tmovl (%rax), %ecx\n\tcmpl $32, %ecx\n\tja 1f\n"
@@ -106,7 +111,7 @@ static void emit_wide(Function *f, Inst *i) {
     int op = (int)i->imm;
     Type *t = i->type->bits > 64 ? i->type : i->from;
     fprintf(out, "\tleaq -%d(%%rbp), %%rdi\n\tmovl $%d, %%esi\n", i->result_slot * 8, width(t));
-    if (i->from->bits > 64) fputs("\tmovq %rax, %rdx\n", out);
+    if (indirect(i->from)) fputs("\tmovq %rax, %rdx\n", out);
     else fprintf(out, "\tleaq -%d(%%rbp), %%rdx\n", i->a * 8);
     if (!i->b) fputs("\txorl %r8d, %r8d\n", out);
     else if (op == W_SHL || op == W_SHR) fprintf(out, "\tleaq -%d(%%rbp), %%r8\n", i->b * 8);
@@ -114,7 +119,7 @@ static void emit_wide(Function *f, Inst *i) {
     fprintf(out, "\tmovl $%d, %%ecx\n\tmovl $%d, %%r9d\n", width(i->from), op);
     fprintf(out, "\tcall %s__lrcc_wide\n", f->p->darwin ? "_" : "");
     if (i->result_slot)
-        fprintf(out, "\t%s -%d(%%rbp), %%rax\n", i->type->bits > 64 ? "leaq" : "movq",
+        fprintf(out, "\t%s -%d(%%rbp), %%rax\n", indirect(i->type) ? "leaq" : "movq",
                 i->result_slot * 8);
     else fputs("\tmovl %eax, %eax\n", out);
 }
@@ -190,7 +195,7 @@ static void instruction(Function *f, Inst *i, Arguments *params) {
         if (!i->a) fputs("\txorl %eax, %eax\n", out);
         if (i->a && indirect(f->result)) return_record(f);
         normalize(out, f->result);
-        if (f->result->kind == FLOAT_T) fputs("\tmovq %rax, %xmm0\n", out);
+        if (f->result->kind == FLOAT_T && !extended(f->result)) fputs("\tmovq %rax, %xmm0\n", out);
         fputs("\tleave\n\tret\n", out);
         return;
     } else if (!strcmp(op, "label")) {
@@ -268,6 +273,8 @@ static void instruction(Function *f, Inst *i, Arguments *params) {
         case 8: fputs("\tmovq %rax, (%rcx)\n", out); break;
         default: assert(0);
         }
+    } else if (extended(i->type) || (!strcmp(op, "cast") && extended(i->from))) {
+        emit_extended(out, i);
     } else if (!strcmp(op, "cast")) {
         if (i->from->kind == FLOAT_T || i->type->kind == FLOAT_T) emit_float_cast(out, i);
     } else if (i->type->kind == FLOAT_T) emit_float_op(out, i);

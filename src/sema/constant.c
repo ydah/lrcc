@@ -179,6 +179,11 @@ bool eval_wide(Node *n, Type *t, uint64_t *out) {
         if (neg || is(n, "pos")) n = n->child;
         if (!is(n, "number") && !(is(n, "id") && sem(n)->obj && sem(n)->obj->constant))
             return false;
+        if (extended(src)) {
+            memcpy(x, is(n, "id") ? (void *)sem(n)->obj->bytes : (void *)sem(n)->limbs, 16);
+            if (neg) x[1] ^= 32768;
+            return __lrcc_wide(out, width(t), x, width(src), NULL, W_FROM_EXTENDED);
+        }
         x[0] = sem(n)->value;
         if (neg) x[0] ^= (uint64_t)1 << (src->size * 8 - 1);
         return __lrcc_wide(out, width(t), x, width(src), NULL,

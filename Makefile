@@ -10,10 +10,13 @@ SRC := $(wildcard src/*/*.c src/target/*/*.c)
 OBJ := $(SRC:%.c=$(BUILD)/%.o) $(GEN)/parser.o $(GEN)/expr.o
 
 .DELETE_ON_ERROR:
-.PHONY: all parser test clean
+.PHONY: all parser grammar-check test clean
 all: $(BUILD)/lrcc
 
 parser: $(GEN)/parser.c $(GEN)/parser.h $(GEN)/parser.output $(GEN)/expr.c $(GEN)/expr.output
+
+grammar-check: all
+	LANG=C.UTF-8 LRAMA="$(LRAMA)" ruby tools/check_grammar.rb $(BUILD)
 
 $(GEN)/parser.c: src/parse/c23.y
 $(GEN)/parser.c: HEADER = --header=$(GEN)/parser.h

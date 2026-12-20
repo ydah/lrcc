@@ -8,6 +8,7 @@ GIT
 GEM
   remote: https://rubygems.org/
   specs:
+    railroad_diagrams (1.1.0)
 
 PLATFORMS
   arm64-darwin-25
@@ -16,9 +17,11 @@ PLATFORMS
 
 DEPENDENCIES
   lrama!
+  railroad_diagrams (~> 1.0)
 
 CHECKSUMS
   lrama (0.8.0)
+  railroad_diagrams (1.1.0) sha256=7ce28f1767a657ab784aff09928b96906b88bc5ce566723d7020e4ff5f36d904
 
 BUNDLED WITH
-   4.1.0
+  4.1.0

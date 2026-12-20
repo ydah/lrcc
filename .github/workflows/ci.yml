@@ -20,6 +20,7 @@ jobs:
         run: make -j4 BUILD=build/sanitized CC=clang CFLAGS="-O1 -g -fsanitize=address,undefined -fno-sanitize-recover=all" test
       - if: matrix.cc == 'gcc-14'
         run: |
+          make grammar-check
           make CC=gcc-14 bootstrap
           make differential
           make conformance c23 sqlite

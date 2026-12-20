@@ -1,0 +1,12 @@
+# The lexer splits each identifier into a spelling and a classification.
++ "typedef" "int" NAME VARIABLE ';' NAME TYPE NAME VARIABLE ';' YYEOF
++ "int" NAME VARIABLE '(' "int" '(' NAME TYPE ')' ')' ';' YYEOF
++ "int" NAME VARIABLE '(' "int" '(' NAME VARIABLE ')' ')' ';' YYEOF
++ "int" NAME VARIABLE '(' ')' '{' "if" '(' NUMBER ')' "if" '(' NUMBER ')' ';' "else" ';' '}' YYEOF
++ "enum" NAME VARIABLE ENUM_COLON "int" '{' NAME VARIABLE ',' '}' ';' YYEOF
++ "int" NAME VARIABLE '[' ']' '=' '{' NUMBER ',' NUMBER ',' '}' ';' YYEOF
+- "int" NAME VARIABLE '=' ';'
+- "int" NAME VARIABLE '(' "int" ',' ')'
+- "int" NAME VARIABLE '(' ')' '{' "return" NAME TYPE ';'
+~ "int" NAME
+~ "int" NAME VARIABLE '('

@@ -39,6 +39,10 @@ Dir.mktmpdir do |dir|
     File.link(source, "hardlink")
     run.call("-c", source, "-o", "hardlink", fail: true)
     run.call("-std=c23", "-fsyntax-only", "-x", "cpp-output", source)
+    File.write("math.c", "double ceil(double); int main(void) { return (int)ceil(41.5); }\n")
+    run.call("-lm", "math.c", "-o", "math")
+    _, err, status = Open3.capture3("./math")
+    abort "expected ceil(41.5) == 42: #{err}" unless status.exitstatus == 42
     File.write("extra.c", "int x;;\n")
     run.call("-std=gnu23", "-fsyntax-only", "extra.c")
     run.call("-std=gnu23", "-std=c23", "-fsyntax-only", "extra.c", fail: true)

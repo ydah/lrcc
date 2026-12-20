@@ -164,13 +164,14 @@ int main(int argc, char **argv) {
     link[nlink++] = "-arch";
     link[nlink++] = "x86_64";
 #endif
-    bool assembly = false, object = false;
+    bool assembly = false, object = false, math = false;
     char *out = NULL;
     for (int i = 1; i < argc; i++) {
         char *arg = argv[i];
         const char *prefix;
         if (*arg != '-' || !arg[1])
             inputs[count++] = (Input){arg, lang == AUTO ? language(arg) : lang, NULL};
+        else if (!strcmp(arg, "-lm")) math = true;
         else if (!strcmp(arg, "-c")) object = true;
         else if (!strcmp(arg, "-S")) assembly = true;
         else if (!strcmp(arg, "-E")) options.preprocess_only = true;
@@ -262,6 +263,7 @@ int main(int argc, char **argv) {
         char *exe = temporary(".out");
         link[nlink++] = join(options.include_dir, "/../liblrcc.a");
         if (!options.darwin) link[nlink++] = "-latomic";
+        if (math) link[nlink++] = "-lm";
         link[nlink++] = "-o";
         link[nlink++] = exe;
         cc(link);

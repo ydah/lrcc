@@ -74,11 +74,28 @@ static bool evaluate(Node *n, Number *out) {
         else if (!is(n, "pos")) {
             if (!b || !sem(b) || !evaluate(b, &y)) return false;
             if (is(n, "complex")) x = __builtin_complex((long double)x, (long double)y);
-            else if (is(n, "+")) x += y;
-            else if (is(n, "-")) x -= y;
-            else if (is(n, "*")) x *= y;
-            else if (is(n, "/")) x /= y;
-            else return false;
+            else {
+                // Preserve each operand's domain so an implicit +0i cannot change signs or NaNs.
+                bool cx = type(a)->kind == COMPLEX_T, cy = type(b)->kind == COMPLEX_T;
+#define APPLY(T, U) do { \
+    if (is(n, "+")) x = (T)x + (U)y; \
+    else if (is(n, "-")) x = (T)x - (U)y; \
+    else if (is(n, "*")) x = (T)x * (U)y; \
+    else if (is(n, "/")) x = (T)x / (U)y; \
+    else return false; \
+} while (0)
+#define CALCULATE(T) do { \
+    if (cx && cy) APPLY(T _Complex, T _Complex); \
+    else if (cx) APPLY(T _Complex, T); \
+    else if (cy) APPLY(T, T _Complex); \
+    else APPLY(T, T); \
+} while (0)
+                if (real_type(t)->size == 4) CALCULATE(float);
+                else if (real_type(t)->size == 8) CALCULATE(double);
+                else CALCULATE(long double);
+#undef CALCULATE
+#undef APPLY
+            }
         }
     }
     *out = round_to(t, x);

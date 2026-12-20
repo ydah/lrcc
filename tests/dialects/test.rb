@@ -35,6 +35,10 @@ Dir.mktmpdir do |dir|
         #include <stdalign.h>
         #include <stdatomic.h>
         #include <stdarg.h>
+        #include <complex.h>
+        #ifdef __STDC_VERSION_COMPLEX_H__
+        #error unexpected C23 complex header version
+        #endif
         #if !true || !__alignas_is_defined || defined(__STDC_VERSION_STDDEF_H__)
         #error wrong headers
         #endif

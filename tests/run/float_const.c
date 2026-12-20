@@ -8,3 +8,6 @@ static_assert(z == 2 + 3*I);
 static_assert(creal(z) == 2);
 static_assert((bool)I);
 int main(void) { return 42; }
+static_assert(16777217 - 16777216.0f == 0);
+static_assert(16777217 + CMPLXF(-16777216.0f, 1) == I);
+static_assert(9007199254740993LL - 9007199254740992.0 == 0);

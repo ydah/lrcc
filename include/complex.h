@@ -1,6 +1,8 @@
 #ifndef _LRCC_COMPLEX_H
 #define _LRCC_COMPLEX_H
+#if __STDC_VERSION__ >= 202311L
 #define __STDC_VERSION_COMPLEX_H__ 202311L
+#endif
 #define complex _Complex
 #define _Complex_I __builtin_complex(0.0F, 1.0F)
 #define I _Complex_I

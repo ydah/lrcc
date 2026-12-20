@@ -142,7 +142,7 @@ typedef uint64_t uint_fast64_t;
 #define SIG_ATOMIC_MIN INT_MIN
 #define SIG_ATOMIC_MAX INT_MAX
 #endif
-#ifndef __STDC_VERSION_STDINT_H__
+#if __STDC_VERSION__ >= 202311L && !defined(__STDC_VERSION_STDINT_H__)
 #define __STDC_VERSION_STDINT_H__ 202311L
 #endif
 #endif

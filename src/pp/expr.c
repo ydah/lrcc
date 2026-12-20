@@ -57,7 +57,7 @@ static Value constant(Expr *e, Token *t) {
     if (!isdigit((unsigned char)*s)) {
         const char *quote = strchr(s, '\'');
         if (quote && quote[1]) return (Value){ .bits = character(e, t, quote + 1) };
-        if (ident(t)) return (Value){ .bits = is(t, "true") };
+        if (ident(t)) return (Value){ .bits = e->pp->p->standard >= 23 && is(t, "true") };
         error_at(e->pp->p, t, "expected integer constant");
         return (Value){0};
     }
@@ -67,6 +67,8 @@ static Value constant(Expr *e, Token *t) {
         s = buf;
     }
     bool binary = s[0] == '0' && (s[1] == 'b' || s[1] == 'B');
+    if (e->pp->p->standard < 23 && (binary || strpbrk(s, "wW")))
+        error_at(e->pp->p, t, "integer constant requires C23");
     if (binary) s += 2;
     char *end;
     errno = 0;

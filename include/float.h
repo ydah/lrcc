@@ -1,6 +1,8 @@
 #ifndef _LRCC_FLOAT_H
 #define _LRCC_FLOAT_H
+#if __STDC_VERSION__ >= 202311L
 #define __STDC_VERSION_FLOAT_H__ 202311L
+#endif
 #define FLT_RADIX 2
 #define FLT_ROUNDS 1
 #define FLT_EVAL_METHOD 0

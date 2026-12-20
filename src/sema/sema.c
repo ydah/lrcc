@@ -326,6 +326,12 @@ static Type *array_type(Function *f, Node *d, Type *base) {
     return derived(f, base, ARRAY_T, (int)count * base->size);
 }
 
+static Type *default_promotion(Type *t) {
+    if (t->kind == FLOAT_T && t->size == 4) return &double_type;
+    if ((t->kind == BOOL_T || t->kind == INT_T) && t->size < 4) return &int_type;
+    return t;
+}
+
 static Type *declarator(Function *f, Node *d, Type *t, Node **id) {
     for (; d; d = d->child) {
         if (is(d, "id")) { *id = d; break; }
@@ -339,7 +345,13 @@ static Type *declarator(Function *f, Node *d, Type *t, Node **id) {
             if (t->kind == ARRAY_T || t->kind == FUNC_T)
                 error_at(f->p, d->tok, "invalid function return type");
             t = derived(f, t, FUNC_T, 0);
-            Node *params = d->child->next->child;
+            Node *list = d->child->next;
+            if (is(list, "names")) {
+                error_at(f->p, list->tok, "missing parameter declarations");
+                continue;
+            }
+            Node *params = list->child;
+            t->unspecified = !params && f->p->standard < 23;
             int count = 0;
             for (Node *param = params; param; param = param->next) count++;
             t->params = alloc_mem(&f->p->unit, (count + 1) * sizeof(Type *));
@@ -363,6 +375,7 @@ static Type *declarator(Function *f, Node *d, Type *t, Node **id) {
                     if (pt->kind == ARRAY_T) pt = pointer(f, pt->base);
                     else if (pt->kind == FUNC_T) pt = pointer(f, pt);
                     else if (pt->kind == OPAQUE_T) t->opaque_params = true;
+                    if (is(list, "old_params")) pt = default_promotion(pt);
                     t->params[t->arity++] = pt;
                     if (name) {
                         Object *o = alloc_mem(&f->p->function, sizeof(Object));
@@ -390,6 +403,12 @@ static bool compatible(Type *a, Type *b) {
     if (a->kind == RECORD_T) return false;
     if (a->size != b->size && !(a->kind == ARRAY_T && (!a->size || !b->size))) return false;
     if (a->kind == FUNC_T) {
+        if (a->unspecified || b->unspecified) {
+            Type *proto = a->unspecified ? b : a;
+            for (int i = 0; i < proto->arity; i++)
+                if (default_promotion(proto->params[i]) != proto->params[i]) return false;
+            return !proto->variadic && compatible(a->base, b->base);
+        }
         if (a->arity != b->arity || a->variadic != b->variadic) return false;
         for (int i = 0; i < a->arity; ++i)
             if (!compatible(a->params[i], b->params[i])) return false;
@@ -404,6 +423,7 @@ static Object *bind(Function *f, Node *d, Type *t, Node *specs, bool definition)
         unsupported(f->p, d);
         return NULL;
     }
+    if (definition && t->kind == FUNC_T) t->unspecified = false;
     bool tls = thread_storage(specs);
     if (has(specs, "inline") || has(specs, "noreturn")) {
         if (t->kind != FUNC_T || has(specs, "typedef"))
@@ -427,7 +447,7 @@ static Object *bind(Function *f, Node *d, Type *t, Node *specs, bool definition)
             error_at(f->p, id->tok, "redefinition of '%s'", o->name);
         else if (!compatible(o->type, t))
             error_at(f->p, id->tok, "conflicting types for '%s'", o->name);
-        else if (t->kind == ARRAY_T && !t->size) t = o->type;
+        else if ((t->kind == ARRAY_T && !t->size) || t->unspecified) t = o->type;
     } else {
         o = alloc_mem(f->depth ? &f->p->function : &f->p->unit, sizeof(Object));
         o->name = id->tok->text;
@@ -566,6 +586,8 @@ static Type *record(Function *f, Node *n) {
         return o->type;
     }
     if (o && !fields) return o->type;
+    if (f->p->standard < 23 && o && o->depth == f->depth && o->type->size)
+        error_at(f->p, tag->tok, "redefinition of tag");
     Type *r = o && o->depth == f->depth && !o->type->size ? o->type :
               derived(f, NULL, RECORD_T, 0);
     r->is_union = is(n, "union");
@@ -678,6 +700,8 @@ static Type *enumeration(Function *f, Node *n) {
             unsigned_value = type(id->next)->unsig;
         }
         bool below_zero = !unsigned_value && v < 0;
+        if (f->p->standard < 23 && (v < INT_MIN || v > INT_MAX || (unsigned_value && v < 0)))
+            error_at(f->p, id->tok, "enumerator outside int range");
         negative |= below_zero;
         if (!below_zero && (uint64_t)v > largest) largest = (uint64_t)v;
         if (fixed) {
@@ -1012,7 +1036,7 @@ static Type *expr(Function *f, Node *n) {
             if (!record_abi(arg_type)) unsupported(p, arg);
             count++;
         }
-        if (t->kind == FUNC_T && (count < t->arity || (!t->variadic && count > t->arity)))
+        if (t->kind == FUNC_T && !t->unspecified && (count < t->arity || (!t->variadic && count > t->arity)))
             error_at(p, n->tok, "wrong number of arguments");
     } else if (is(n, "type")) {
         Node *id;
@@ -1411,6 +1435,9 @@ static void check_jump(Parser *p, Token *tok, VMScope *from, VMScope *to) {
 static void check(Function *f, Node *n, bool loop) {
     Parser *p = f->p;
     Node *a = n->child, *b = a ? a->next : NULL;
+    if (p->standard < 23 && (is(n, "label") || is(n, "case") || is(n, "default")) &&
+        (!n->next || is(n->next, "decl") || is(n->next, "static_assert")))
+        error_at(p, n->tok, "label must precede a statement");
     if (is(n, "empty")) return;
     if (is(n, "enum_forward")) { enumeration(f, n); n->kind = "empty"; return; }
     if (is(n, "static_assert")) { assertion(f, n); return; }
@@ -1534,9 +1561,12 @@ void compile_external(Parser *p, Node *n) {
         return;
     }
     Node *params = func->child->next;
+    if (is(params, "names")) return;
     f.depth = 1;
     for (Node *param = params->child; param; param = param->next) {
         Node *spec = param->child;
+        if (p->standard < 23 && spec && fn->type->arity && (!spec->next || is(spec->next, "empty")))
+            error_at(p, param->tok, "parameter name required in definition");
         if (!spec || !spec->next) continue;
         Node *name = spec->next;
         while (name && !is(name, "id")) name = name->child;

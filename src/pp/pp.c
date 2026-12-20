@@ -318,6 +318,10 @@ static Token *process(PP *pp, const char *path, FILE *fp) {
             i->line += delta;
         }
         Token *cmd = t->next, *arg = cmd ? cmd->next : NULL;
+        if (directive && p->standard < 23 &&
+            (is(cmd, "elifdef") || is(cmd, "elifndef") ||
+             ((!group || group->active) && (is(cmd, "embed") || is(cmd, "warning")))))
+            error_at(p, cmd, "directive requires C23");
         if ((directive && conditional(pp, &group, cmd, arg)) || (group && !group->active)) {
             t = next;
             continue;

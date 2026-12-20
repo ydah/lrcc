@@ -30,7 +30,7 @@ static Macro **lookup(PP *pp, const char *name) {
 bool defined(PP *pp, Token *name) {
     return name && (*lookup(pp, name->text) || is(name, "__LINE__") || is(name, "__FILE__")
                     || is(name, "__has_builtin") || is(name, "__has_c_attribute")
-                    || is(name, "__has_include_next") || is(name, "__has_include") || is(name, "__has_embed"));
+                    || is(name, "__has_include_next") || is(name, "__has_include") || (pp->p->standard >= 23 && is(name, "__has_embed")));
 }
 
 void undefine(PP *pp, Token *name) {
@@ -115,6 +115,7 @@ void define(PP *pp, Token *name) {
                 error_at(pp->p, t, "paste operator at end of __VA_OPT__");
             depth += is(t, "(") - is(t, ")");
         } else if (is(t, "__VA_OPT__")) {
+            if (pp->p->standard < 23) error_at(pp->p, t, "__VA_OPT__ requires C23");
             if (!is(t->next, "(")) error_at(pp->p, t, "expected '(' after __VA_OPT__");
             else {
                 t = t->next;
@@ -178,7 +179,7 @@ static Arg *arguments(PP *pp, Macro *m, Token *call, Token **close) {
         bool rest = m->variadic && !param->next;
         if (param != m->params) {
             if (is(t, ",")) t = t->next;
-            else if (!rest) {
+            else if (!rest || pp->p->standard < 23) {
                 error_at(pp->p, call, "too few macro arguments");
                 return NULL;
             }
@@ -347,9 +348,8 @@ static void builtin(PP *pp, const char *name, const char *value) {
 
 void init_macros(PP *pp) {
     static const char *const macros[] = {
-        "__STDC__ 1", "__STDC_VERSION__ 202311L", "__lrcc__ 1",
+        "__STDC__ 1", "__lrcc__ 1",
         "__STDC_UTF_16__ 1", "__STDC_UTF_32__ 1",
-        "__STDC_EMBED_FOUND__ 1", "__STDC_EMBED_EMPTY__ 2", "__STDC_EMBED_NOT_FOUND__ 0",
         "__x86_64__ 1", "__x86_64 1", "__amd64__ 1", "__amd64 1", "__linux__ 1",
         "__linux 1", "__gnu_linux__ 1", "__unix__ 1", "__unix 1", "__ELF__ 1",
         "__LP64__ 1", "_LP64 1", "__CHAR_BIT__ 8", "__SIZEOF_INT__ 4",
@@ -362,6 +362,13 @@ void init_macros(PP *pp) {
         "__INTMAX_TYPE__ long int", "__UINTMAX_TYPE__ long unsigned int", NULL
     };
     for (int i = 0; macros[i]; ++i) define(pp, tokenize(pp->p, "<built-in>", macros[i]));
+    int std = pp->p->standard;
+    builtin(pp, "__STDC_VERSION__", std == 11 ? "201112L" : std == 17 ? "201710L" : "202311L");
+    if (std >= 23) {
+        builtin(pp, "__STDC_EMBED_FOUND__", "1");
+        builtin(pp, "__STDC_EMBED_EMPTY__", "2");
+        builtin(pp, "__STDC_EMBED_NOT_FOUND__", "0");
+    }
     if (!pp->p->gnu) builtin(pp, "__STRICT_ANSI__", "1");
     builtin(pp, "__STDC_HOSTED__", pp->p->freestanding ? "0" : "1");
     time_t now = time(NULL);

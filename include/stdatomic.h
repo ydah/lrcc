@@ -1,6 +1,8 @@
 #ifndef _LRCC_STDATOMIC_H
 #define _LRCC_STDATOMIC_H
+#if __STDC_VERSION__ >= 202311L
 #define __STDC_VERSION_STDATOMIC_H__ 202311L
+#endif
 #include <stdint.h>
 
 #define ATOMIC_BOOL_LOCK_FREE 2
@@ -21,7 +23,7 @@ typedef enum {
 } memory_order;
 #define kill_dependency(y) (y)
 
-typedef _Atomic bool atomic_bool;
+typedef _Atomic _Bool atomic_bool;
 typedef _Atomic char atomic_char;
 typedef _Atomic signed char atomic_schar;
 typedef _Atomic unsigned char atomic_uchar;

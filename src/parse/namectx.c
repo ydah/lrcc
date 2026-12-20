@@ -60,3 +60,34 @@ Node *function_scope(Parser *p, Node *specs, Node *d) {
     declare(p, d, false);
     return SEQ(specs, d);
 }
+
+void old_parameters(Parser *p, Node *head, Node *decls) {
+    Node *fn = head->next;
+    while (fn->child && strcmp(fn->child->kind, "id")) fn = fn->child;
+    if (strcmp(fn->kind,"func") || strcmp(fn->child->next->kind,"names")) {
+        error_at(p,decls->tok,"unexpected parameter declaration");
+        return;
+    }
+    Node *list = fn->child->next;
+    for (Node *decl = decls; decl; decl = decl->next) {
+        Node *spec = decl->child;
+        for (Node *d = spec->next, *next; d; d = next) {
+            next = d->next;
+            Node *id = d;
+            while (id->child) id = id->child;
+            Node *param = list->child;
+            while (param && strcmp(param->tok->text,id->tok->text)) param = param->next;
+            if (!param || param->child) {
+                error_at(p,id->tok,"invalid parameter declaration");
+                return;
+            }
+            d->tail = d;
+            d->next = NULL;
+            param->kind = "param";
+            param->child = SEQ(node(p,"specs",spec->tok,spec->child),d);
+        }
+    }
+    for (Node *param = list->child; param; param = param->next)
+        if (!param->child) return;
+    list->kind = "old_params";
+}

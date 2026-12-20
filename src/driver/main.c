@@ -151,7 +151,7 @@ static void publish(char *result, char *out, Input *inputs, int count) {
 
 int main(int argc, char **argv) {
     if (atexit(cleanup)) return 1;
-    Parser options = {0};
+    Parser options = {.standard = 23};
     options.include_dir = headers(argv[0]);
     options.opts = alloc_mem(&driver, argc * sizeof(char *));
     Input *inputs = alloc_mem(&driver, argc * sizeof(Input));
@@ -186,8 +186,13 @@ int main(int argc, char **argv) {
         else if (!strcmp(arg, "-g")) options.debug = true;
         else if (!strcmp(arg, "-O0") || !strcmp(arg, "-O1")) options.optimize = arg[2] == '1';
         else if (!strcmp(arg, "-Werror")) options.werror = true;
-        else if (!strcmp(arg, "-std=c23")) options.gnu = false;
-        else if (!strcmp(arg, "-std=gnu23")) options.gnu = true;
+        else if (!strncmp(arg, "-std=", 5)) {
+            options.gnu = !strcmp(arg, "-std=gnu23");
+            if (options.gnu || !strcmp(arg, "-std=c23")) options.standard = 23;
+            else if (!strcmp(arg, "-std=c17")) options.standard = 17;
+            else if (!strcmp(arg, "-std=c11")) options.standard = 11;
+            else fail("unsupported language standard", arg);
+        }
         else if (!strcmp(arg, "--target=x86_64-linux-gnu")) options.darwin = false;
         else if (!strncmp(arg, "-o", 2)) out = arg[2] ? arg + 2 : operand(argc, argv, &i);
         else if (!strcmp(arg, "-x")) {

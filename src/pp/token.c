@@ -81,7 +81,7 @@ static const char *end_token(Parser *p, Token *at, const char *s) {
         ++s;
         while (*s) {
             if ((*s == '+' || *s == '-') && strchr("eEpP", s[-1])) ++s;
-            else if (*s == '\'' && (ident_start(s[1]) || isdigit((unsigned char)s[1]))) s += 2;
+            else if (p->standard >= 23 && *s == '\'' && (ident_start(s[1]) || isdigit((unsigned char)s[1]))) s += 2;
             else if (*s == '.' || ident_start(*s) || isdigit((unsigned char)*s)) ++s;
             else if (ucn(s)) s = skip_ucn(p, at, s);
             else break;
@@ -93,6 +93,7 @@ static const char *end_token(Parser *p, Token *at, const char *s) {
             s = ucn(s) ? skip_ucn(p, at, s) : s + 1;
         return s;
     }
+    if (p->standard < 23 && s[0] == ':' && s[1] == ':') return s + 1;
     return s + punct_len(s);
 }
 
@@ -139,6 +140,7 @@ Token *tokenize(Parser *p, const char *file, const char *src) {
     for (const char *s = src; *s; ++s) lines += *s == '\n' || *s == '\r';
     const char **starts = alloc_mem(&p->unit, (lines + 1) * sizeof *starts);
     char *dst = buf;
+    static const char trigraphs[] = "=/'()!<>-";
     starts[0] = dst;
     size_t row = 0;
     while (*src) {
@@ -148,6 +150,10 @@ Token *tokenize(Parser *p, const char *file, const char *src) {
             else *dst++ = '\n';
             starts[++row] = dst;
             ++src;
+        } else if (p->standard < 23 && src[0] == '?' && src[1] == '?' && src[2] &&
+                   strchr(trigraphs, src[2])) {
+            *dst++ = "#\\^[]|{}~"[strchr(trigraphs, src[2]) - trigraphs];
+            src += 3;
         } else *dst++ = *src++;
     }
     *dst = 0;

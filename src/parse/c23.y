@@ -44,6 +44,11 @@ void yyerror(YYLTYPE *, Parser *, const char *);
 unit: external_declaration | unit external_declaration ;
 external_declaration
     : function_head compound { pop(p); external(p,N("function",@1,$1,$2)); $$ = NULL; }
+    | function_head many(old_decl) compound {
+        pop(p);
+        old_parameters(p,$1,$2);
+        external(p,N("function",@1,$1,$3)); $$ = NULL;
+    }
     | declaration { external(p,$1); $$ = NULL; }
     | ';' {
         if (!p->gnu) error_at(p,@1,"extra semicolon outside of a function");
@@ -56,6 +61,7 @@ function_head
     : specs var_decl { $$ = function_scope(p,$1,$2); }
     | attrs specs var_decl { $$ = function_scope(p,attribute($2,$1),$3); }
     ;
+old_decl: specs csv(var_decl) ';' { $$ = N("decl",@1,$1,$2); } ;
 save_context: %empty { push(p); $$ = NULL; } ;
 var: NAME VARIABLE { $$ = LEAF("id",@1); } ;
 type_id: NAME TYPE { $$ = LEAF("id",@1); } ;
@@ -82,9 +88,15 @@ inferred
     | modifier attrs csv(inferred_init) ';' { $$ = N("decl",@1,attribute(N("specs",@1,$1),$2),$3); }
     ;
 inferred_init: inferred_id value { $$ = N("init",@1,$1,$2); } ;
-inferred_id: var opt(attrs) { $$ = declare(p,attribute($1,$2),false); } ;
+inferred_id: var opt(attrs) {
+        if (p->standard < 23) error_at(p,@1,"type inference requires C23");
+        $$ = declare(p,attribute($1,$2),false);
+    } ;
 assertion
-    : STATIC_ASSERT '(' conditional ')' ';' { $$ = N("static_assert",@1,$3); }
+    : STATIC_ASSERT '(' conditional ')' ';' {
+        if (p->standard < 23) error_at(p,@1,"single-argument static assertion requires C23");
+        $$ = N("static_assert",@1,$3);
+    }
     | STATIC_ASSERT '(' conditional ',' strings ')' ';' { $$ = N("static_assert",@1,$3,$5); }
     ;
 specs
@@ -157,6 +169,10 @@ direct
     : id opt(attrs) { $$ = attribute($1,$2); }
     | '(' save_context declarator ')' { pop(p); $$ = $3; }
     | direct array opt(attrs) { $$ = attribute(N("array",@1,$1,$2),$3); }
+    | direct '(' save_context csv(var) ')' {
+        if (p->standard >= 23) error_at(p,@2,"identifier list removed in C23");
+        $$ = N("func",@1,$1,capture(p,N("names",@2,$4)));
+    }
     | direct params opt(attrs) { $$ = attribute(N("func",@1,$1,$2),$3); } ;
 pointer: star | star pointer { $$ = indirect($1,$2); } ;
 star: '*' opt(attrs) opt(many(qualifier)) { $$ = attribute(LEAF("ptr",@1),SEQ($2,$3)); } ;
@@ -170,7 +186,10 @@ params: '(' ')' { $$ = LEAF("params",@1); }
       | '(' save_context param_list ')' { $$ = capture(p,N("params",@1,$3)); } ;
 param_list: csv(param)
     | csv(param) ',' ELLIPSIS { $$ = SEQ($1,LEAF("...",@3)); }
-    | ELLIPSIS { $$ = LEAF("...",@1); } ;
+    | ELLIPSIS {
+        if (p->standard < 23) error_at(p,@1,"ellipsis without named argument requires C23");
+        $$ = LEAF("...",@1);
+    } ;
 param
     : specs param_decl { $$ = N("param",@1,$1,$2); }
     | attrs specs param_decl { $$ = attribute(N("param",@1,$2,$3),$1); }
@@ -207,7 +226,10 @@ attr_name: ATTR_NAME { $$ = LEAF("id",@1); } ;
 attr_args: ATTR_ARGS { $$ = LEAF(@1->text,@1); } ;
 
 initializer: assignment | braced ;
-braced: '{' '}' { $$ = LEAF("list",@1); }
+braced: '{' '}' {
+        if (p->standard < 23) error_at(p,@1,"empty initializer requires C23");
+        $$ = LEAF("list",@1);
+    }
       | '{' csv(element) opt_comma '}' { $$ = N("list",@1,$2); } ;
 element: initializer
        | many(designator) '=' initializer { $$ = N("designated",@1,$1,$3); } ;
@@ -266,7 +288,10 @@ postfix: primary
     | postfix INC { $$ = N("post++",@1,$1); }
     | postfix DEC { $$ = N("post--",@1,$1); }
     | '(' type_name ')' braced { $$ = N("literal",@1,$2,$4); }
-    | '(' many(storage) type_name ')' braced { $$ = N("literal",@1,$2,$3,$5); } ;
+    | '(' many(storage) type_name ')' braced {
+        if (p->standard < 23) error_at(p,@1,"compound literal storage class requires C23");
+        $$ = N("literal",@1,$2,$3,$5);
+    } ;
 unary: postfix
     | INC unary { $$ = N("pre++",@1,$2); }
     | DEC unary { $$ = N("pre--",@1,$2); }

@@ -3,7 +3,7 @@
 #if __STDC_HOSTED__ && __has_include_next(<limits.h>)
 #include_next <limits.h>
 #endif
-#ifndef __STDC_VERSION_LIMITS_H__
+#if __STDC_VERSION__ >= 202311L && !defined(__STDC_VERSION_LIMITS_H__)
 #define __STDC_VERSION_LIMITS_H__ 202311L
 #endif
 #ifndef CHAR_BIT

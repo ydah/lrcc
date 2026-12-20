@@ -30,7 +30,7 @@ typedef struct Parser {
     FILE *out;
     bool darwin, gnu, dump_ir, dump_ast, trace_ctx, optimize, syntax_only, verify, debug;
     bool cpp_output, freestanding, nostdinc, preprocess_only, no_markers, werror;
-    int nopts;
+    int standard, nopts;
     char **opts;
     const char *include_dir;
     int errors;

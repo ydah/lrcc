@@ -18,6 +18,7 @@ Node *sequence(Node **, size_t);
 Node *attribute(Node *, Node *);
 Node *indirect(Node *, Node *);
 void external(Parser *, Node *);
+void old_parameters(Parser *, Node *, Node *);
 void push(Parser *);
 void pop(Parser *);
 Node *declare(Parser *, Node *, bool);

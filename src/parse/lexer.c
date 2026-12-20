@@ -29,7 +29,7 @@ static const struct {
     {"<:",'['}, {":>",']'}, {"<%",'{'}, {"%>",'}'}
 };
 
-static int kind(Token *t) {
+static int kind(Parser *p, Token *t) {
     if (!t) return 0;
     const char *s = t->text;
     unsigned char c = *s;
@@ -38,12 +38,20 @@ static int kind(Token *t) {
     const char *quote = strpbrk(s, "\"'");
     if (quote) return *quote == '"' ? STRING_LITERAL : CHARACTER;
     for (size_t i = 0; i < sizeof spellings / sizeof *spellings; ++i)
-        if (!strcmp(s, spellings[i].text)) return spellings[i].kind;
+        if (!strcmp(s, spellings[i].text)) {
+            int k = spellings[i].kind;
+            if (p->standard < 23 &&
+                ((k >= DECIMAL32 && k <= BITINT) || k == TYPEOF || k == TYPEOF_UNQUAL ||
+                 k == CONSTEXPR || k == TRUE || k == FALSE || k == NULLPTR ||
+                 (*s != '_' && (k == BOOL || k == THREAD_LOCAL || k == ALIGNAS ||
+                                k == STATIC_ASSERT || k == ALIGNOF)))) return NAME;
+            return k;
+        }
     return isalpha(c) || c == '_' || c >= 128 || c == '\\' ? NAME : YYUNDEF;
 }
 
 static bool type_start(Parser *p, Token *t) {
-    int k = kind(t);
+    int k = kind(p,t);
     return (k >= VOID && k <= TYPEOF_UNQUAL) || k == CONST || k == VOLATILE ||
            k == RESTRICT || k == ATOMIC || (k == NAME && is_type(p,t->text));
 }
@@ -54,7 +62,7 @@ static Token *arguments(Parser *p, Token *first) {
     size_t parens = 0;
     do {
         if (t->embed) spell_embed(p, t);
-        int k = kind(t);
+        int k = kind(p,t);
         if (k == '(') ++parens;
         if (k == ')') --parens;
         ++count;
@@ -65,7 +73,7 @@ static Token *arguments(Parser *p, Token *first) {
     char *buf = alloc_mem(&p->unit,len + 1);
     size_t depth = 0, used = 0;
     for (t = first; t && count--; t = t->next) {
-        int k = kind(t);
+        int k = kind(p,t);
         if (k == '(' || k == '[' || k == '{') stack[depth++] = k == '(' ? ')' : k == '[' ? ']' : '}';
         if (k == ')' || k == ']' || k == '}') {
             if (!depth || stack[--depth] != k) break;
@@ -101,7 +109,13 @@ int yylex(YYSTYPE *value, YYLTYPE *loc, Parser *p) {
     if (t->embed) t = take_embed(p);
     else p->cur = t->next;
     p->last = *loc = t;
-    int k = kind(t);
+    int k = kind(p,t);
+    if (p->standard < 23) {
+        const char *s = t->text;
+        if ((k == NUMBER && ((!strncmp(s,"0b",2) || !strncmp(s,"0B",2)) || strpbrk(s,"wW"))) ||
+            (k == CHARACTER && !strncmp(s,"u8",2)) || (k == '[' && kind(p,p->cur) == '['))
+            error_at(p,t,"token requires C23");
+    }
     if (p->attr_depth) {
         if (k == ']') --p->attr_depth;
         else if (k == '(') {
@@ -110,13 +124,16 @@ int yylex(YYSTYPE *value, YYLTYPE *loc, Parser *p) {
         } else if (k == NAME || (k >= VOID && k <= RETURN)) return ATTR_NAME;
         return k;
     }
-    if (k == '[' && kind(p->cur) == '[') {
+    if (k == '[' && kind(p,p->cur) == '[') {
         p->cur = p->cur->next;
         p->attr_depth = 2;
         return ATTR_OPEN;
     }
-    if (k == ATOMIC && kind(p->cur) == '(') k = ATOMIC_TS;
-    if (k == ':' && p->enum_state && type_start(p,p->cur)) k = ENUM_COLON;
+    if (k == ATOMIC && kind(p,p->cur) == '(') k = ATOMIC_TS;
+    if (k == ':' && p->enum_state && type_start(p,p->cur)) {
+        if (p->standard < 23) error_at(p,t,"fixed enum base requires C23");
+        k = ENUM_COLON;
+    }
     p->enum_state = k == ENUM ? 1 : p->enum_state == 1 && k == NAME ? 2 : 0;
     if (k == NAME) p->pending = t;
     return k;

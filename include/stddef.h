@@ -1,15 +1,19 @@
 #if !defined(__need_size_t) && !defined(__need_ptrdiff_t) && !defined(__need_wchar_t) && !defined(__need_NULL)
 #ifndef _LRCC_STDDEF_H
 #define _LRCC_STDDEF_H
+#if __STDC_VERSION__ >= 202311L
 #define __STDC_VERSION_STDDEF_H__ 202311L
+#endif
 #define __need_size_t
 #define __need_ptrdiff_t
 #define __need_wchar_t
 #define __need_NULL
-typedef typeof(nullptr) nullptr_t;
 typedef struct { long long __i; long double __f; } max_align_t;
 #define offsetof(type, member) __builtin_offsetof(type, member)
+#if __STDC_VERSION__ >= 202311L
+typedef typeof(nullptr) nullptr_t;
 #define unreachable() __builtin_unreachable()
+#endif
 #endif
 #endif
 

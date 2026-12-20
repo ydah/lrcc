@@ -21,7 +21,7 @@ typedef struct Member {
 struct Type {
     enum { VOID_T, BOOL_T, INT_T, FLOAT_T, PTR_T, ARRAY_T, FUNC_T, RECORD_T, OPAQUE_T } kind;
     int size, align, bits;
-    bool unsig, is_union, variadic, opaque_params;
+    bool unsig, is_union, variadic, opaque_params, unspecified;
     int arity;
     Type **params;
     Member *members;

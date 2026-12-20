@@ -506,7 +506,7 @@ void lower(Function *f, Node *params, Node *body) {
     for (Node *param = params->child; param && f->params[index]; param = param->next, index++) {
         Node *spec = param->child;
         Object *o = spec->next && sem(spec->next) ? sem(spec->next)->obj : NULL;
-        Type *pt = o ? o->type : f->params[index];
+        Type *pt = o && !is(params, "old_params") ? o->type : f->params[index];
         Inst *i = emit(f, "param", pt, 0, 0);
         if (o) i->dest = o->slot;
         else if (indirect(pt)) i->dest = temporary(f, pt);
@@ -515,6 +515,16 @@ void lower(Function *f, Node *params, Node *body) {
     for (Node *param = params->child; param; param = param->next) {
         Node *d = param->child ? param->child->next : NULL;
         if (d && sem(d)) evaluate_bounds(f, type(d));
+    }
+    if (is(params, "old_params")) {
+        for (Node *param = params->child; param; param = param->next) {
+            Object *o = sem(param->child->next)->obj;
+            if (o->type->kind == FLOAT_T && o->type->size == 4) {
+                int addr = local(f, o->slot);
+                int v = load(f, &double_type, addr, NULL);
+                store(f, o->type, addr, convert(f, v, &double_type, o->type), NULL);
+            }
+        }
     }
     stmt(f, body);
     if (!f->last || strcmp(f->last->op, "ret")) emit(f, "ret", NULL, 0, 0);

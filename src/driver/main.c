@@ -13,7 +13,8 @@
 #include <sys/wait.h>
 #include <unistd.h>
 #ifdef __APPLE__
-#include <mach-o/dyld.h>
+#include <stdint.h>
+extern int _NSGetExecutablePath(char *, uint32_t *);
 #endif
 
 static Arena driver;

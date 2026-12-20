@@ -23,14 +23,31 @@ static void classify(Type *t, int offset, bool integer[2]) {
     } else if (!floating(t)) integer[offset / 8] = true;
 }
 
+static bool unaligned(Type *t, int offset) {
+    if (t->align && offset % t->align) return true;
+    if (t->kind == ARRAY_T) return unaligned(t->base, offset);
+    if (t->kind == RECORD_T)
+        for (Member *m = t->members; m; m = m->next)
+            if (!m->width && unaligned(m->type, offset + m->offset)) return true;
+    return false;
+}
+
+bool memory_abi(Type *t) {
+    if (t->kind == RECORD_T) return t->size > 16 || unaligned(t, 0);
+    return t->bits > 128;
+}
+
 // A single long double wrapped in a struct retains its x87 return class.
 static bool x87(Type *t) {
-    return extended(real_type(t)) || (t->kind == RECORD_T && t->align == 16 && t->size == 16);
+    if (t->size != 16 || (t->kind != RECORD_T && t->kind != ARRAY_T))
+        return extended(real_type(t));
+    if (t->kind == ARRAY_T) return x87(t->base);
+    return t->members && !t->members->next && x87(t->members->type);
 }
 
 static Placement place(Arguments *args, Type *t, const char **gp_regs) {
     Placement loc = {.words = indirect(t) ? (t->size + 7) / 8 : 1};
-    if (x87(t)) goto spill;
+    if (memory_abi(t) || x87(t)) goto spill;
     if (loc.words <= 2) {
         bool integer[2] = {false, false};
         classify(t, 0, integer);
@@ -108,7 +125,7 @@ void return_record(Function *f) {
 void emit_call(Function *f, Inst *i) {
     FILE *out = f->p->out;
     int count = (int)i->imm;
-    bool hidden = indirect(i->type) && i->type->kind != COMPLEX_T && i->type->size > 16;
+    bool hidden = memory_abi(i->type);
     Arguments args = {.gp = hidden};
     Placement *loc = alloc_mem(&f->p->function, (count + 1) * sizeof(Placement));
     for (int k = 0; k < count; k++) loc[k] = place(&args, i->arg_types[k], arg_regs);

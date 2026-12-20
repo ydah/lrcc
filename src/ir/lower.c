@@ -619,7 +619,7 @@ static void dump(Function *f) {
 }
 
 void lower(Function *f, Node *params, Node *body) {
-    if (indirect(f->result) && f->result->kind != COMPLEX_T && f->result->size > 16) f->sret = ++f->slots;
+    if (memory_abi(f->result)) f->sret = ++f->slots;
     int index = 0;
     for (Node *param = params->child; param && f->params[index]; param = param->next, index++) {
         Node *spec = param->child;

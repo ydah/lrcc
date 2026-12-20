@@ -20,3 +20,14 @@ Dir.mktmpdir do |tmp|
     abort "missing stack-passed #{type}" unless spilled
   end
 end
+
+Dir.mktmpdir do |dir|
+  host = ["cc"]
+  host += %w[-arch x86_64] if RUBY_PLATFORM.include?("darwin")
+  [host, [ARGV.fetch(0), "-std=gnu23", "-O1"]].permutation.each do |caller, callee|
+    source = "tests/abi/packed.c"
+    system(*callee, "-DCALLEE", "-c", source, "-o", "#{dir}/update.o", exception: true)
+    system(*caller, source, "#{dir}/update.o", "-o", "#{dir}/packed", exception: true)
+    system("#{dir}/packed", exception: true)
+  end
+end

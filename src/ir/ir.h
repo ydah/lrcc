@@ -156,6 +156,7 @@ void emit_float_cast(FILE *, Inst *);
 void optimize(Function *);
 void lower(Function *, Node *params, Node *body);
 void emit_x86(Function *);
+bool memory_abi(Type *);
 void emit_asm(Function *, Inst *);
 void emit_object(Parser *, Object *);
 Object *byte_object(Parser *, unsigned char *, int, bool);

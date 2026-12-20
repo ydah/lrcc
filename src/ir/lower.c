@@ -85,8 +85,19 @@ static int condition(Function *f, Node *n) {
     return type(n)->kind == FLOAT_T || type(n)->bits > 64 ? converted(f, n, &bool_type) : expr(f, n);
 }
 
-static int scale(Function *f, int v, int size) {
-    return size == 1 ? v : emit(f, "*", &long_type, v, constant(f, &long_type, size))->dest;
+static int byte_size(Function *f, Type *t) {
+    return t->bound ? t->extent : constant(f, &long_type, t->size);
+}
+
+static int scale(Function *f, int v, Type *element) {
+    return element->size == 1 ? v : emit(f, "*", &long_type, v, byte_size(f, element))->dest;
+}
+
+static void evaluate_bounds(Function *f, Type *t) {
+    if (t->kind != ARRAY_T && t->kind != PTR_T) return;
+    evaluate_bounds(f, t->base);
+    if (t->bound && !t->extent)
+        t->extent = scale(f, converted(f, t->bound, &long_type), t->base);
 }
 
 static int initialize_local(Function *f, Node *d, Node *initializer) {
@@ -110,6 +121,7 @@ static int address(Function *f, Node *n) {
     if (is(n, "literal")) return initialize_local(f, n, n->child->next);
     if (is(n, "id") || is(n, "string")) {
         Object *obj = sem(n)->obj;
+        if (obj->type->bound) return obj->slot;
         if (obj->slot) return local(f, obj->slot);
         Inst *i = emit(f, obj->local ? "symbol" : "global", &long_type, 0, 0);
         i->name = obj->symbol ? obj->symbol : obj->name;
@@ -125,7 +137,7 @@ static int address(Function *f, Node *n) {
     assert(is(n, "index"));
     Node *index = n->child->next;
     int subscript = type(index)->bits > 64 ? converted(f, index, &long_type) : expr(f, index);
-    int offset = scale(f, subscript, type(n)->size);
+    int offset = scale(f, subscript, type(n));
     return emit(f, "+", &long_type, x, offset)->dest;
 }
 
@@ -155,9 +167,17 @@ static int expr(Function *f, Node *n) {
         return t->kind == ARRAY_T || indirect(t) ? addr : emit(f, "load", t, addr, 0)->dest;
     }
     if (sem(n)->limbs) return wide_literal(f, t, sem(n)->limbs);
+    if (is(n, "sizeof") && type(a)->bound) {
+        if (!is(a, "type")) expr(f, a);
+        evaluate_bounds(f, type(a));
+        return byte_size(f, type(a));
+    }
     if (!a || is(n, "sizeof") || is(n, "alignof")) return constant(f, t, sem(n)->value);
     if (is(n, "addr")) return address(f, a);
-    if (is(n, "cast")) return converted(f, b, t);
+    if (is(n, "cast")) {
+        evaluate_bounds(f, t);
+        return converted(f, b, t);
+    }
     if (is(n, "!")) return emit(f, "!", t, condition(f, a), 0)->dest;
     if (is(n, "call")) {
         int count = 0;
@@ -195,7 +215,7 @@ static int expr(Function *f, Node *n) {
         int addr = address(f, a);
         int old = t->bits > 64 ? store(f, t, local(f, temporary(f, t)), addr)
                                : emit(f, "load", t, addr, 0)->dest;
-        int step = constant(f, &int_type, t->kind == PTR_T ? t->base->size : 1);
+        int step = t->kind == PTR_T ? byte_size(f, t->base) : constant(f, &int_type, 1);
         if (t->kind == FLOAT_T || t->bits > 64) step = convert(f, step, &int_type, t);
         const char *op = strchr(n->kind, '+') ? "+" : "-";
         int next = t->bits > 64 ? wide(f, wide_op(op), t, t, old, step)
@@ -222,12 +242,12 @@ static int expr(Function *f, Node *n) {
     if (!strcmp(op, "+") || !strcmp(op, "-")) {
         if (xp && yp) {
             int diff = emit(f, "-", &long_type, x, y)->dest;
-            return emit(f, "/", &long_type, diff, constant(f, &long_type, tx->base->size))->dest;
+            return emit(f, "/", &long_type, diff, byte_size(f, tx->base))->dest;
         }
         if (xp && ty->bits > 64) y = convert(f, y, ty, &long_type);
         if (yp && tx->bits > 64) x = convert(f, x, tx, &long_type);
-        if (xp) y = scale(f, y, tx->base->size);
-        if (yp) x = scale(f, x, ty->base->size);
+        if (xp) y = scale(f, y, tx->base);
+        if (yp) x = scale(f, x, ty->base);
     }
     Type *calc = sem(n)->op_type;
     if ((xp || yp) && calc->bits > 64) calc = &long_type;
@@ -242,16 +262,37 @@ static int expr(Function *f, Node *n) {
     return assign ? store(f, t, addr, convert(f, result, calc, t)) : result;
 }
 
+static void restore_stack(Function *f, VMScope *target) {
+    int saved = 0;
+    for (VMScope *s = f->scope; s != target; s = s->parent)
+        if (s->saved_stack) saved = s->saved_stack;
+    if (saved) emit(f, "stack_restore", NULL, saved, 0);
+}
+
 static void stmt(Function *f, Node *n) {
     Node *a = n->child, *b = a ? a->next : NULL;
     if (f->p->debug && !f->p->dump_ir && n->tok && n->tok->line > 0 && !is(n, "block"))
         emit(f, "loc", NULL, 0, 0)->location = n->tok;
     if (is(n, "block")) {
+        VMScope *outer = f->scope;
         for (; a; a = a->next) stmt(f, a);
+        restore_stack(f, outer);
+        f->scope = outer;
     } else if (is(n, "decl")) {
         for (Node *init = a->next; init; init = init->next) {
             Node *d = init->child;
-            if (d->next && !sem(d)->obj->local) initialize_local(f, d, d->next);
+            Object *o = sem(d)->obj;
+            if (sem(d)->scope) {
+                f->scope = sem(d)->scope;
+                evaluate_bounds(f, o->type);
+            }
+            if (o->alias || o->local) continue;
+            if (o->type->bound) {
+                int bytes = o->type->extent;
+                f->scope->saved_stack = emit(f, "stack_save", &long_type, 0, 0)->dest;
+                o->slot = emit(f, "vla", &long_type, bytes, 0)->dest;
+                if (d->next) emit(f, "zero", NULL, o->slot, bytes);
+            } else if (d->next) initialize_local(f, d, d->next);
         }
     } else if (is(n, "return")) {
         emit(f, "ret", NULL, a ? converted(f, a, f->result) : 0, 0);
@@ -271,8 +312,11 @@ static void stmt(Function *f, Node *n) {
         stmt(f, a);
         stmt(f, b);
     } else if (is(n, "goto") || is(n, "label") || is(n, "case") || is(n, "default")) {
+        if (is(n, "goto")) restore_stack(f, sem(n)->cases->scope);
         branch(f, is(n, "goto") ? "jmp" : "label", 0, (int)sem(n)->value);
     } else if (is(n, "switch")) {
+        VMScope *old_scope = f->break_scope;
+        f->break_scope = f->scope;
         int old_break = f->next_break;
         int fallback = f->next_break = ++f->labels;
         int control = expr(f, a);
@@ -290,9 +334,12 @@ static void stmt(Function *f, Node *n) {
         stmt(f, b);
         branch(f, "label", 0, f->next_break);
         f->next_break = old_break;
-    } else if (is(n, "break")) branch(f, "jmp", 0, f->next_break);
-    else if (is(n, "continue")) branch(f, "jmp", 0, f->next_continue);
-    else if (is(n, "while") || is(n, "for") || is(n, "do")) {
+        f->break_scope = old_scope;
+    } else if (is(n, "break") || is(n, "continue")) {
+        restore_stack(f, is(n, "break") ? f->break_scope : f->continue_scope);
+        branch(f, "jmp", 0, is(n, "break") ? f->next_break : f->next_continue);
+    } else if (is(n, "while") || is(n, "for") || is(n, "do")) {
+        VMScope *outer = f->scope, *saved_break = f->break_scope, *saved_continue = f->continue_scope;
         int old_break = f->next_break, old_continue = f->next_continue;
         int head = ++f->labels;
         f->next_break = ++f->labels;
@@ -301,6 +348,7 @@ static void stmt(Function *f, Node *n) {
             if (is(a, "expr") || is(a, "decl")) stmt(f, a);
             else if (!is(a, "empty")) expr(f, a);
         }
+        f->break_scope = f->continue_scope = f->scope;
         branch(f, "label", 0, head);
         if (is(n, "while")) branch(f, "jz", condition(f, a), f->next_break);
         if (is(n, "for") && !is(b, "empty")) branch(f, "jz", condition(f, b), f->next_break);
@@ -312,6 +360,10 @@ static void stmt(Function *f, Node *n) {
         branch(f, "label", 0, f->next_break);
         f->next_break = old_break;
         f->next_continue = old_continue;
+        restore_stack(f, outer);
+        f->scope = outer;
+        f->break_scope = saved_break;
+        f->continue_scope = saved_continue;
     } else assert(is(n, "empty") || is(n, "static_assert"));
 }
 
@@ -344,6 +396,10 @@ void lower(Function *f, Node *params, Node *body) {
         if (o) i->dest = o->slot;
         else if (indirect(pt)) i->dest = temporary(f, pt);
         i->imm = index;
+    }
+    for (Node *param = params->child; param; param = param->next) {
+        Node *d = param->child ? param->child->next : NULL;
+        if (d && sem(d)) evaluate_bounds(f, type(d));
     }
     stmt(f, body);
     if (!f->last || strcmp(f->last->op, "ret")) emit(f, "ret", NULL, 0, 0);

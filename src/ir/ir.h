@@ -26,6 +26,8 @@ struct Type {
     Type **params;
     Member *members;
     Type *base;
+    Node *bound;
+    int extent;
 };
 
 static inline bool indirect(Type *t) { return t->kind == RECORD_T || t->bits > 64; }
@@ -68,18 +70,32 @@ typedef struct Init {
     struct Init *next;
 } Init;
 
+typedef struct VMScope {
+    struct VMScope *parent;
+    int saved_stack;
+} VMScope;
+
+typedef struct Jump {
+    Token *tok;
+    VMScope *scope;
+    struct Jump *next;
+} Jump;
+
 typedef struct Label {
     Token *tok;
     int id;
     bool defined, is_default;
     uint64_t *limbs;
     int64_t value;
+    VMScope *scope;
+    Jump *jumps;
     struct Label *next;
 } Label;
 
 typedef struct {
     Type *type, *op_type;
     Label *cases;
+    VMScope *scope;
     Init *init;
     Object *obj;
     int64_t value;
@@ -104,7 +120,8 @@ typedef struct Inst {
 typedef struct {
     Parser *p;
     const char *name;
-    bool local, variadic;
+    bool local, variadic, prototype;
+    VMScope *scope, *break_scope, *continue_scope;
     Type *result, **params;
     Object *objects;
     Label *named_labels;

@@ -195,6 +195,50 @@ static Type *number(Function *f, Node *n, Sem *s) {
     return u || v > INT64_MAX ? &ulong_type : &long_type;
 }
 
+static bool variably_modified(Type *t) {
+    for (; t->kind == ARRAY_T || t->kind == PTR_T; t = t->base)
+        if (t->bound) return true;
+    return false;
+}
+
+static Type *array_type(Function *f, Node *d, Type *base) {
+    // Prototype bounds are treated as [*] and must outlive the parameter AST.
+    static Node star = {.kind = "vla"};
+    Node *len = d->child->next;
+    if (is(len, "const") || is(len, "volatile") || is(len, "restrict")) len = NULL;
+    int64_t count = 0;
+    bool dynamic = false;
+    if (is(len, "vla")) {
+        if (!f->prototype) {
+            error_at(f->p, len->tok, "[*] outside function prototype");
+            return &int_type;
+        }
+        dynamic = true;
+    } else if (len) {
+        Type *t = expr(f, len);
+        if (t->kind != INT_T && t->kind != BOOL_T) {
+            error_at(f->p, len->tok, "array size must have integer type");
+            return &int_type;
+        }
+        dynamic = !eval_integer(len, &count);
+    }
+    if ((!base->size && !base->bound) ||
+        (!dynamic && len && (count <= 0 || (base->size && count > INT_MAX / base->size)))) {
+        error_at(f->p, d->tok, "invalid array size");
+        return &int_type;
+    }
+    if (dynamic || (len && base->bound)) {
+        if (!f->depth && !f->prototype) {
+            error_at(f->p, d->tok, "variably modified type at file scope");
+            return &int_type;
+        }
+        Type *array = derived(f, base, ARRAY_T, 0);
+        array->bound = f->prototype ? &star : len;
+        return array;
+    }
+    return derived(f, base, ARRAY_T, (int)count * base->size);
+}
+
 static Type *declarator(Function *f, Node *d, Type *t, Node **id) {
     for (; d; d = d->child) {
         if (is(d, "id")) { *id = d; break; }
@@ -207,6 +251,9 @@ static Type *declarator(Function *f, Node *d, Type *t, Node **id) {
             int count = 0;
             for (Node *param = params; param; param = param->next) count++;
             t->params = alloc_mem(&f->p->unit, (count + 1) * sizeof(Type *));
+            Object *saved = f->objects;
+            bool outer = f->prototype;
+            f->prototype = true;
             for (Node *param = params; param; param = param->next) {
                 Node *spec = param->child;
                 if (is(param, "...")) t->variadic = true;
@@ -224,16 +271,19 @@ static Type *declarator(Function *f, Node *d, Type *t, Node **id) {
                     else if (pt->kind == FUNC_T) pt = pointer(f, pt);
                     else if (pt->kind == OPAQUE_T) t->opaque_params = true;
                     t->params[t->arity++] = pt;
+                    if (name) {
+                        Object *o = alloc_mem(&f->p->function, sizeof(Object));
+                        o->name = name->tok->text;
+                        o->type = pt;
+                        o->next = f->objects;
+                        f->objects = o;
+                    }
                 }
             }
+            f->objects = saved;
+            f->prototype = outer;
         } else if (is(d, "array")) {
-            Node *len = d->child->next;
-            int64_t count = len ? required_constant(f, len) : 0;
-            if ((len && count <= 0) || t->size == 0 || count > INT_MAX / t->size) {
-                error_at(f->p, d->tok, "invalid array size");
-                return &int_type;
-            }
-            t = derived(f, t, ARRAY_T, (int)count * t->size);
+            t = array_type(f, d, t);
         } else if (!is(d, "empty")) unsupported(f->p, d);
     }
     return t;
@@ -382,7 +432,7 @@ static Type *record(Function *f, Node *n) {
             }
             bool flexible = t->kind == ARRAY_T && !r->is_union && r->members &&
                             !d->next && field == last_member;
-            if (!id || (!t->size && !flexible) || t->size > INT_MAX - size - 16) {
+            if (!id || variably_modified(t) || (!t->size && !flexible) || t->size > INT_MAX - size - 16) {
                 error_at(f->p, d->tok, "invalid member declaration");
                 continue;
             }
@@ -527,7 +577,8 @@ static Type *generic_selection(Function *f, Node *n) {
             fallback = item;
         } else {
             Type *candidate = expr(f, item);
-            if (!candidate->size) error_at(f->p, a->tok, "expected complete object type");
+            if (!candidate->size || variably_modified(candidate))
+                error_at(f->p, a->tok, "expected complete object type");
             for (Node *prev = n->child->next; prev != a; prev = prev->next)
                 if (!is(prev, "default") && compatible(candidate, type(prev->child)))
                     error_at(f->p, a->tok, "duplicate type in generic selection");
@@ -601,6 +652,10 @@ static Type *expr(Function *f, Node *n) {
         }
         Object *o = s->obj = alloc_mem(&p->function, sizeof(Object));
         o->type = s->type = expr(f, a);
+        if (o->type->bound) {
+            error_at(p, n->tok, "compound literal cannot have variable length");
+            return s->type;
+        }
         Init **tail = &s->init;
         initialize(f, o->type, b, 0, &tail);
         reserve(f, o, n);
@@ -675,7 +730,7 @@ static Type *expr(Function *f, Node *n) {
         Type *t = expr(f, a);
         s->type = &ulong_type;
         s->value = is(n, "sizeof") ? t->size : t->align;
-        if (!s->value) error_at(p, n->tok, "incomplete type");
+        if (!s->value && !t->bound) error_at(p, n->tok, "incomplete type");
     } else if (is(n, ".") || is(n, "->")) {
         Type *t = is(n, "->") ? value(f, a) : expr(f, a);
         if (is(n, "->") && t->kind == PTR_T) t = t->base;
@@ -695,7 +750,7 @@ static Type *expr(Function *f, Node *n) {
         Type *t = value(f, a);
         if (b) value(f, b);
         if (t->kind != PTR_T) error_at(p, n->tok, "expected a pointer");
-        else if (!t->base->size && (b || t->base->kind != FUNC_T))
+        else if (!t->base->size && !t->base->bound && (b || t->base->kind != FUNC_T))
             error_at(p, n->tok, "dereference of incomplete type");
         else s->type = t->base;
         s->lvalue = s->type->kind != FUNC_T;
@@ -725,8 +780,8 @@ static Type *expr(Function *f, Node *n) {
             if (one_of(n->kind, "+ - += -=")) {
                 if ((y->kind == PTR_T && !((is(n, "-") && x->kind == PTR_T) ||
                                            (is(n, "+") && x->kind != PTR_T))) ||
-                    (x->kind == PTR_T && !x->base->size) ||
-                    (y->kind == PTR_T && !y->base->size))
+                    (x->kind == PTR_T && !x->base->size && !x->base->bound) ||
+                    (y->kind == PTR_T && !y->base->size && !y->base->bound))
                     error_at(p, n->tok, "invalid operands for pointer arithmetic");
             } else if (!one_of(n->kind, "= , == != < <= > >= && ||"))
                 error_at(p, n->tok, "invalid operands for pointer operation");
@@ -899,7 +954,24 @@ static void declaration(Function *f, Node *n) {
         Node *d = init->child;
         if (!is(init, "init") || !d) { unsupported(f->p, init); continue; }
         Object *o = bind(f, d, t, specs, d->next != NULL);
-        if (!o || o->alias || o->type->kind == FUNC_T) continue;
+        if (!o || o->type->kind == FUNC_T) continue;
+        if (variably_modified(o->type)) {
+            VMScope *scope = alloc_mem(&f->p->function, sizeof(VMScope));
+            scope->parent = f->scope;
+            f->scope = sem(d)->scope = scope;
+        }
+        if (o->alias) continue;
+        if (o->type->kind == ARRAY_T && o->type->base->bound && !o->type->bound) {
+            error_at(f->p, d->tok, "object has incomplete type");
+            continue;
+        }
+        if (o->type->bound) {
+            if (o->local || has(specs, "constexpr"))
+                error_at(f->p, d->tok, "variable length array requires automatic storage");
+            if (d->next && (!is(d->next, "list") || d->next->child))
+                error_at(f->p, d->tok, "variable length array requires empty initializer");
+            continue;
+        }
         Unit *unit = f->p->sema;
         if (f->depth && o->local) {
             char name[40];
@@ -992,6 +1064,11 @@ static Label *label(Function *f, Label **list, Token *tok) {
     return l;
 }
 
+static void check_jump(Parser *p, Token *tok, VMScope *from, VMScope *to) {
+    while (from && from != to) from = from->parent;
+    if (from != to) error_at(p, tok, "jump into scope of variably modified type");
+}
+
 static void check(Function *f, Node *n, bool loop) {
     Parser *p = f->p;
     Node *a = n->child, *b = a ? a->next : NULL;
@@ -1000,6 +1077,7 @@ static void check(Function *f, Node *n, bool loop) {
     if (is(n, "static_assert")) { assertion(f, n); return; }
     if (is(n, "block") || is(n, "for")) {
         Object *saved = f->objects;
+        VMScope *scope = f->scope;
         f->depth++;
         if (is(n, "block")) {
             for (; a; a = a->next) check(f, a, loop);
@@ -1011,6 +1089,7 @@ static void check(Function *f, Node *n, bool loop) {
             check(f, b->next->next, true);
         }
         f->objects = saved;
+        f->scope = scope;
         f->depth--;
     } else if (is(n, "return")) {
         if (f->result == &void_type && a)
@@ -1037,11 +1116,18 @@ static void check(Function *f, Node *n, bool loop) {
         if (is(n, "label")) {
             if (l->defined) error_at(p, a->tok, "duplicate label");
             l->defined = true;
+            l->scope = f->scope;
+        } else {
+            Jump *j = alloc_mem(&p->function, sizeof(Jump));
+            *j = (Jump){n->tok, f->scope, l->jumps};
+            l->jumps = j;
         }
         annotate(f, n)->value = l->id;
+        sem(n)->cases = l;
     } else if (is(n, "switch")) {
         Sem *outer = f->current_switch;
         Sem *s = f->current_switch = annotate(f, n);
+        s->scope = f->scope;
         s->type = promote(value(f, a));
         if (s->type->kind != INT_T) error_at(p, n->tok, "switch requires an integer");
         check(f, b, loop);
@@ -1049,6 +1135,7 @@ static void check(Function *f, Node *n, bool loop) {
     } else if (is(n, "case") || is(n, "default")) {
         Sem *sw = f->current_switch;
         if (!sw) { error_at(p, n->tok, "%s outside switch", n->kind); return; }
+        check_jump(p, n->tok, sw->scope, f->scope);
         Label *l = label(f, &sw->cases, n->tok);
         l->is_default = is(n, "default");
         if (a && sw->type->bits > 64) {
@@ -1107,17 +1194,25 @@ void compile_external(Parser *p, Node *n) {
         if (!spec || !spec->next) continue;
         Node *name = spec->next;
         while (name && !is(name, "id")) name = name->child;
-        if (!name) continue;
+        if (!name) {
+            Type *pt = declarator(&f, spec->next, base_type(&f, spec), &name);
+            annotate(&f, spec->next)->type = pt;
+            continue;
+        }
         Object *o = bind(&f, spec->next, base_type(&f, spec), spec, true);
         if (!o) continue;
+        sem(spec->next)->type = o->type;
         if (o->type->kind == ARRAY_T) o->type = pointer(&f, o->type->base);
         if (o->type->kind == FUNC_T) o->type = pointer(&f, o->type);
         if (!record_abi(o->type)) unsupported(p, param);
         reserve(&f, o, spec);
     }
     for (Node *s = decl->next->child; s; s = s->next) check(&f, s, false);
-    for (Label *l = f.named_labels; l; l = l->next)
+    for (Label *l = f.named_labels; l; l = l->next) {
         if (!l->defined) error_at(p, l->tok, "undefined label '%s'", l->tok->text);
+        for (Jump *j = l->jumps; j; j = j->next) check_jump(p, j->tok, j->scope, l->scope);
+    }
+    f.scope = NULL;
     if (!p->errors && !p->syntax_only) lower(&f, params, decl->next);
 }
 

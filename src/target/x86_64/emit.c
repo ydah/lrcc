@@ -161,6 +161,13 @@ static void instruction(Function *f, Inst *i, Arguments *params) {
             fprintf(out, "\tmovq %d(%%rcx), %%rdx\n\tmovq %%rdx, %d(%%rax)\n", off, off);
     } else if (!strcmp(op, "call")) {
         emit_call(f, i);
+    } else if (!strcmp(op, "stack_save")) {
+        fputs("\tmovq %rsp, %rax\n", out);
+    } else if (!strcmp(op, "stack_restore")) {
+        fputs("\tmovq %rax, %rsp\n", out);
+        return;
+    } else if (!strcmp(op, "vla")) {
+        fputs("\tsubq %rax, %rsp\n\tandq $-16, %rsp\n\tmovq %rsp, %rax\n", out);
     } else if (!strcmp(op, "alloca")) {
         fprintf(out, "\tleaq -%d(%%rbp), %%rax\n", (int)i->imm * 8);
     } else if (!strcmp(op, "global")) {
@@ -168,7 +175,8 @@ static void instruction(Function *f, Inst *i, Arguments *params) {
     } else if (!strcmp(op, "symbol")) {
         fprintf(out, "\tleaq %s%s(%%rip), %%rax\n", f->p->darwin ? "_" : "", i->name);
     } else if (!strcmp(op, "zero")) {
-        fprintf(out, "\tmovq %%rax, %%rdi\n\tmovl $%d, %%ecx\n", (int)i->imm);
+        fputs("\tmovq %rax, %rdi\n", out);
+        if (!i->b) fprintf(out, "\tmovl $%d, %%ecx\n", (int)i->imm);
         fputs("\txorl %eax, %eax\n\trep stosb\n", out);
         return;
     } else if (!strcmp(op, "load")) {

@@ -188,6 +188,7 @@ bool eval_integer(Node *n, int64_t *v) {
     if (is(n, "cast") && type(a->next)->bits > 64) return narrow_constant(a->next, type(n), v);
     if (sem(n)->op_type && sem(n)->op_type->bits > 64 && wide_op(n->kind) >= W_EQ)
         return narrow_constant(n, type(n), v);
+    if (is(n, "sizeof") && type(a)->bound) return false;
     if (is(n, "number") || is(n, "char") || is(n, "true") || is(n, "false") ||
         is(n, "nullptr") || is(n, "sizeof") || is(n, "alignof")) {
         *v = sem(n)->value;

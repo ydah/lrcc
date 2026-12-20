@@ -45,8 +45,8 @@ unit: external_declaration | unit external_declaration ;
 external_declaration
     : function_head compound { pop(p); external(p,N("function",@1,$1,$2)); $$ = NULL; }
     | declaration { external(p,$1); $$ = NULL; }
-    | error ';' { $$ = NULL; }
-    | error '}' { $$ = NULL; }
+    | error ';' { external(p,NULL); $$ = NULL; }
+    | error '}' { external(p,NULL); $$ = NULL; }
     ;
 function_head
     : specs var_decl { $$ = function_scope(p,$1,$2); }
@@ -64,6 +64,7 @@ declaration
     | td_specs opt(csv(td_init)) ';' { $$ = N("decl",@1,$1,$2); }
     | attrs td_specs csv(td_init) ';' { $$ = attribute(N("decl",@1,$2,$3),$1); }
     | inferred
+    | attrs inferred { $$ = attribute($2,$1); }
     | assertion
     | ENUM opt(attrs) id ENUM_COLON enum_base ';' { $$ = attribute(N("enum_forward",@1,$3,$5),$2); }
     | attrs ';' { $$ = N("attributes",@1,$1); }

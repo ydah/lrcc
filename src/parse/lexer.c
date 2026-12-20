@@ -51,12 +51,15 @@ static bool type_start(Parser *p, Token *t) {
 static Token *arguments(Parser *p, Token *first) {
     size_t count = 0, len = 0;
     Token *t = first;
+    size_t parens = 0;
     do {
-        if (!t) break;
-        count++;
+        int k = kind(t);
+        if (k == '(') ++parens;
+        if (k == ')') --parens;
+        ++count;
         len += strlen(t->text) + 1;
         t = t->next;
-    } while (kind(t) != ']' || kind(t->next) != ']');
+    } while (t && parens);
     char *stack = alloc_mem(&p->unit,count + 1);
     char *buf = alloc_mem(&p->unit,len + 1);
     size_t depth = 0, used = 0;

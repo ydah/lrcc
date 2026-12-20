@@ -46,6 +46,13 @@ $(BUILD)/lrcc: $(OBJ) | $(BUILD)/liblrcc.a $(patsubst include/%,$(BUILD)/include
 test: all
 	ruby tools/run_tests.rb $(BUILD)/lrcc
 
+.PHONY: conformance c23
+conformance: all
+	ruby tools/conformance.rb $(BUILD)/lrcc
+
+c23: all
+	ruby tools/c23.rb $(BUILD)/lrcc
+
 clean:
 	rm -rf $(BUILD)
 

@@ -22,7 +22,7 @@ jobs:
         run: |
           make CC=gcc-14 bootstrap
           make differential
-          ruby tools/conformance.rb
+          make conformance c23 sqlite
           make dist
           mkdir -p build/dist-test
           tar -xzf build/lrcc.tar.gz -C build/dist-test

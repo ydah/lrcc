@@ -147,12 +147,16 @@ static Type *declarator(Function *f, Node *d, Type *t, Node **id) {
             for (Node *param = params; param; param = param->next) {
                 Node *spec = param->child;
                 if (is(param, "...")) t->variadic = true;
-                else if (!spec->next && has(spec, "void")) {
-                    if (t->arity || param->next)
-                        error_at(f->p, param->tok, "void must be the only parameter");
-                } else {
+                else {
                     Node *name = NULL;
                     Type *pt = declarator(f, spec->next, base_type(f, spec), &name);
+                    if (pt->kind == VOID_T) {
+                        if (name || t->arity || param->next)
+                            error_at(f->p, param->tok, "void must be the only unnamed parameter");
+                        else if (spec->child->next)
+                            error_at(f->p, param->tok, "void parameter may not be qualified");
+                        continue;
+                    }
                     if (pt->kind == ARRAY_T) pt = pointer(f, pt->base);
                     else if (pt->kind == FUNC_T) pt = pointer(f, pt);
                     else if (pt->kind == OPAQUE_T) t->opaque_params = true;
@@ -966,6 +970,9 @@ void compile_external(Parser *p, Node *n) {
     for (Node *param = params->child; param; param = param->next) {
         Node *spec = param->child;
         if (!spec || !spec->next) continue;
+        Node *name = spec->next;
+        while (name && !is(name, "id")) name = name->child;
+        if (!name) continue;
         Object *o = bind(&f, spec->next, base_type(&f, spec), spec, true);
         if (!o) continue;
         if (o->type->kind == ARRAY_T) o->type = pointer(&f, o->type->base);

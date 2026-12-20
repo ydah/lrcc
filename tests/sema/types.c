@@ -10,3 +10,6 @@ int f(void *p, int *q) {
     none(x); // expected-error {{wrong number of arguments}}
     return 0;
 }
+int qualified(const void) { // expected-error {{void parameter may not be qualified}}
+    return 1;
+}

@@ -289,10 +289,9 @@ static void dump(Function *f) {
 void lower(Function *f, Node *params, Node *body) {
     if (f->result->kind == RECORD_T && f->result->size > 16) f->sret = ++f->slots;
     int index = 0;
-    for (Node *param = params->child; param; param = param->next, index++) {
+    for (Node *param = params->child; param && f->params[index]; param = param->next, index++) {
         Node *spec = param->child;
-        if (!spec || (!spec->next && is(spec->child, "void"))) continue;
-        Object *o = spec->next ? sem(spec->next)->obj : NULL;
+        Object *o = spec->next && sem(spec->next) ? sem(spec->next)->obj : NULL;
         Type *pt = o ? o->type : f->params[index];
         Inst *i = emit(f, "param", pt, 0, 0);
         if (o) i->dest = o->slot;

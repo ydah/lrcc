@@ -2,6 +2,8 @@ require "open3"
 require "tmpdir"
 require "rbconfig"
 
+exec(RbConfig.ruby, "tools/abi.rb", *ARGV.drop(1)) if ARGV.first == "abi"
+
 cc = File.expand_path(ARGV.fetch(0, "build/lrcc"))
 def run(*cmd, code: 0)
   out, err, status = Open3.capture3(*cmd)

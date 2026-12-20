@@ -1391,6 +1391,7 @@ static void declaration(Function *f, Node *n) {
         else if (o->type->kind == VOID_T || (d->next && !o->type->size))
             error_at(f->p, d->tok, "object has incomplete type");
     }
+    check_declaration_attributes(f->p, n, t);
 }
 
 static Label *label(Function *f, Label **list, Token *tok) {
@@ -1495,6 +1496,8 @@ static void check(Function *f, Node *n, bool loop) {
 
 void compile_external(Parser *p, Node *n) {
     if (p->syntax_only && !p->verify) return;
+    check_attributes(p, n);
+    if (is(n, "empty")) return;
     if (!p->sema) p->sema = alloc_mem(&p->unit, sizeof(Unit));
     Unit *unit = p->sema;
     Function f = {.p = p, .objects = unit->globals};

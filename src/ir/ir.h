@@ -138,6 +138,7 @@ typedef struct {
 } Function;
 
 extern Type int_type, long_type, bool_type, double_type;
+void check_declaration_attributes(Parser *, Node *, Type *);
 void emit_float_op(FILE *, Inst *);
 void emit_float_cast(FILE *, Inst *);
 void fold_constants(Function *);

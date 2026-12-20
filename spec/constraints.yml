@@ -496,22 +496,49 @@
   invalid: tests/sema/constant.c
 - paragraph: 6.7.13.2p2
   summary: Standard attribute names
+  diagnostic: unknown standard attribute
+  valid: tests/run/attributes.c
+  invalid: tests/sema/attributes.c
 - paragraph: 6.7.13.3p1
   summary: Targets and optional string argument for nodiscard
+  diagnostic: invalid target for nodiscard
+  valid: tests/run/attributes.c
+  invalid: tests/sema/attributes.c
 - paragraph: 6.7.13.4p1
   summary: Targets of maybe_unused and prohibition of arguments
+  diagnostic: maybe_unused takes no arguments
+  valid: tests/run/attributes.c
+  invalid: tests/sema/attributes.c
 - paragraph: 6.7.13.5p1
   summary: Eligible declarations for deprecated
+  diagnostic: invalid target for deprecated
+  valid: tests/run/attributes.c
+  invalid: tests/sema/attributes.c
 - paragraph: 6.7.13.5p2
   summary: Optional string argument for deprecated
+  diagnostic: deprecated requires a string literal
+  valid: tests/run/attributes.c
+  invalid: tests/sema/attributes.c
 - paragraph: 6.7.13.6p1
   summary: Placement of fallthrough before a switch label
+  diagnostic: fallthrough must precede
+  valid: tests/run/attributes.c
+  invalid: tests/sema/attributes.c
 - paragraph: 6.7.13.7p2
   summary: noreturn applies only to functions and takes no arguments
+  diagnostic: invalid target for noreturn
+  valid: tests/run/attributes.c
+  invalid: tests/sema/attributes.c
 - paragraph: 6.7.13.8.1p1
   summary: Recognized function type attributes
+  diagnostic: invalid target for maybe_unused
+  valid: tests/run/attributes.c
+  invalid: tests/sema/attributes.c
 - paragraph: 6.7.13.8.1p2
   summary: Placement of function type attributes and absence of arguments
+  diagnostic: invalid target for unsequenced
+  valid: tests/run/attributes.c
+  invalid: tests/sema/attributes.c
 - paragraph: 6.8.2p2
   summary: Case and default labels require a switch
   diagnostic: outside switch

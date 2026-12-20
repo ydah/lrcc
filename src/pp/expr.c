@@ -154,19 +154,13 @@ static Value parse(Expr *e, int min, bool eval) {
 static long test_feature(PP *pp, Token *op, Token *arg) {
     if (is(op, "__has_builtin")) return 0;
     if (is(op, "__has_c_attribute")) {
-        static const char *const attrs[] = {
-            "deprecated", "fallthrough", "maybe_unused", "nodiscard",
-            "noreturn", "_Noreturn", "reproducible", "unsequenced", NULL
-        };
         if (ident(arg) && is(arg->next, "::") && ident(arg->next->next) && !arg->next->next->next)
             return 0;
         if (!ident(arg) || arg->next) {
             error_at(pp->p, op, "expected attribute token");
             return 0;
         }
-        for (int i = 0; attrs[i]; ++i)
-            if (is(arg, attrs[i])) return 202311;
-        return 0;
+        return standard_attribute(arg->text) ? 202311 : 0;
     }
     return probe(pp, op, arg);
 }

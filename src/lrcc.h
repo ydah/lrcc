@@ -56,6 +56,8 @@ Token *preprocess(Parser *, const char *);
 Token *take_embed(Parser *);
 void spell_embed(Parser *, Token *);
 void print_tokens(FILE *, Token *, bool);
+bool standard_attribute(const char *);
+void check_attributes(Parser *, Node *);
 void compile_unit_end(Parser *);
 void compile_external(Parser *, Node *);
 void record_comment(Parser *, int, const char *, size_t);

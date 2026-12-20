@@ -1,11 +1,21 @@
 require "fileutils"
 require "shellwords"
+require_relative "cmp_tokens"
+
+compare = ARGV.delete("--compare")
 
 lrcc = ARGV.fetch(0, "build/lrcc")
 cpp = Shellwords.split(ENV.fetch("CPP", "gcc-14"))
 cpp += %w[-E -std=c23 -U__GNUC__ -U__GNUC_MINOR__ -U__GNUC_PATCHLEVEL__]
 cpp += %w[-U__clang__ -U__clang_major__ -U__clang_minor__]
-cpp += ["-D__attribute__(x)=", "-D__typeof__=typeof"]
+if compare
+  cpp += %w[-P -D__STDC_NO_ATOMICS__=1 -D__has_builtin(x)=0]
+  includes = Shellwords.split(ENV.fetch("CORPUS_INCLUDES",
+    "-nostdinc -isystem include -isystem /usr/include/x86_64-linux-gnu -isystem /usr/include"))
+else
+  cpp += ["-D__attribute__(x)=", "-D__typeof__=typeof"]
+  includes = []
+end
 dir = "build/corpus"
 FileUtils.mkdir_p(dir)
 headers = %w[
@@ -16,13 +26,20 @@ headers = %w[
 ]
 File.write("#{dir}/headers.c", headers.map { |h| "#include <#{h}.h>\n" }.join)
 
-def check(lrcc, cpp, dir, source)
+check = lambda do |source, flags = []|
   path = "#{dir}/#{File.basename(source, '.c')}.i"
-  system(*cpp, source, out: path) or abort "preprocessing failed for #{source}"
-  system(lrcc, "-fsyntax-only", "-x", "cpp-output", path) or abort "parsing failed for #{path}"
+  system(*cpp, *includes, *flags, source, out: path) or abort "preprocessing failed for #{source}"
+  if compare
+    actual = path + ".lrcc"
+    system(lrcc, "-E", "-P", *includes, *flags, source, out: actual, exception: true)
+    compare_tokens(path, actual)
+    system(lrcc, "-fsyntax-only", *includes, *flags, source, exception: true)
+  else
+    system(lrcc, "-fsyntax-only", "-x", "cpp-output", path, exception: true)
+  end
 end
 
-check(lrcc, cpp, dir, "#{dir}/headers.c")
+check.call("#{dir}/headers.c")
 puts "Parsed #{headers.size} headers"
 
 %w[lua/lua madler/zlib].each do |repo|
@@ -35,6 +52,6 @@ puts "Parsed #{headers.size} headers"
   abort "no C sources found in #{root}" if files.empty?
   flags = ["-I#{root}"]
   flags << "-DLUA_USE_LINUX" if name == "lua"
-  files.each { |file| check(lrcc, cpp + flags, dir, file) }
+  files.each { |file| check.call(file, flags) }
   puts "Parsed #{files.size} #{name} files"
 end

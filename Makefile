@@ -13,7 +13,7 @@ all: $(BUILD)/lrcc
 
 parser: $(GEN)/parser.c $(GEN)/parser.h $(GEN)/parser.output
 
-$(GEN)/parser.c: src/parse/c23.y
+$(GEN)/parser.c: src/parse/c23.y Gemfile Gemfile.lock
 	@mkdir -p $(@D)
 	LANG=C.UTF-8 $(LRAMA) -W --header=$(GEN)/parser.h -o $@ \
 	    -r states,solved --report-file=$(GEN)/parser.output $<

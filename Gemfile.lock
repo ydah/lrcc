@@ -1,17 +1,24 @@
+GIT
+  remote: https://github.com/ruby/lrama.git
+  revision: e537f7ba949cb892ff01ae7cc0bbb60712577757
+  branch: master
+  specs:
+    lrama (0.8.0)
+
 GEM
   remote: https://rubygems.org/
   specs:
-    lrama (0.8.0)
 
 PLATFORMS
   arm64-darwin-25
   ruby
+  x86_64-linux
 
 DEPENDENCIES
-  lrama (= 0.8.0)
+  lrama!
 
 CHECKSUMS
-  lrama (0.8.0) sha256=e44e14983c202a1b67b4b54f4bd979ef4abf8f129efd5df4f4c4a5d3c6f8d2a6
+  lrama (0.8.0)
 
 BUNDLED WITH
-  4.1.0
+   4.1.0

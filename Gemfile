@@ -1,3 +1,3 @@
 source "https://rubygems.org"
 
-gem "lrama", "0.8.0"
+gem "lrama", git: "https://github.com/ruby/lrama.git", branch: "master"

@@ -61,6 +61,9 @@ Dir.mktmpdir do |dir|
         compile.call(std, source, reject: true)
       end
     end
+    out, err, status = Open3.capture3(compiler, "-std=gnu23", "--target=x86_64-linux-gnu",
+                                      "-E", "-P", "-", stdin_data: "__USER_LABEL_PREFIX__ name\n")
+    abort "incorrect ELF label prefix: #{out} #{err}" unless status.success? && out.strip == "name"
     compile.call("gnu23", <<~C)
       #if defined(__STRICT_ANSI__) || !defined(__GNUC__) || __SIZEOF_INT128__ != 16
       #error missing GNU mode

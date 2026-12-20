@@ -371,6 +371,7 @@ void init_macros(PP *pp) {
     }
     if (!pp->p->gnu) builtin(pp, "__STRICT_ANSI__", "1");
     else {
+        builtin(pp, "__USER_LABEL_PREFIX__", pp->p->darwin ? "_" : "");
         builtin(pp, "__GNUC__", "4");
         builtin(pp, "__GNUC_MINOR__", "2");
         builtin(pp, "__GNUC_PATCHLEVEL__", "1");

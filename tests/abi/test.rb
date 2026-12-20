@@ -10,7 +10,7 @@ Dir.mktmpdir do |tmp|
   system(RbConfig.ruby, "tools/abi.rb", ARGV.fetch(0), *options, exception: true)
   abort "nondeterministic ABI cases" unless paths.map { |path| File.read(path) } == original
 
-  system(RbConfig.ruby, "tools/gen_abi_tests.rb", "--float", "--count", "4", "--out", dir, exception: true)
+  system(RbConfig.ruby, "tools/abi.rb", ARGV.fetch(0), "--float", "--count", "4", "--out", dir, exception: true)
   signatures = File.readlines(File.join(dir, "caller.c")).grep(/ probe\d+\(.*\);$/).first(4)
   %w[float double].each do |type|
     abort "missing #{type} return" unless signatures.any? { |s| s.start_with?("#{type} ") }

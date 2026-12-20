@@ -54,3 +54,7 @@ corpus: all
 	ruby tools/jourdan.rb $(BUILD)/lrcc
 	ruby tools/corpus.rb $(BUILD)/lrcc
 	ruby tools/corpus.rb --compare $(BUILD)/lrcc
+
+.PHONY: bootstrap
+bootstrap: all
+	ruby tools/compare_stages.rb $(BUILD)

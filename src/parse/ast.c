@@ -75,6 +75,7 @@ int translate(Parser *p, const char *path) {
         push(p);
         if (yyparse(p) && !p->errors) error_at(p, p->last, "parse failed");
         pop(p);
+        if (!p->syntax_only || p->verify) compile_unit_end(p);
         if (!p->darwin && !p->syntax_only && !p->dump_ir && !p->errors)
             fputs("\t.section .note.GNU-stack,\"\",@progbits\n", p->out);
     }

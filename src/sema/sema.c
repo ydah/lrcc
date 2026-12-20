@@ -3,59 +3,622 @@
 #include <limits.h>
 #include <stdlib.h>
 
+Type int_type = {.kind = INT_T, .size = 4, .align = 4};
+Type long_type = {.kind = INT_T, .size = 8, .align = 8};
+static Type uint_type = {.kind = INT_T, .size = 4, .align = 4, .unsig = true};
+static Type ulong_type = {.kind = INT_T, .size = 8, .align = 8, .unsig = true};
+static Type bool_type = {.kind = BOOL_T, .size = 1, .align = 1, .unsig = true};
+static Type void_type = {.kind = VOID_T};
+static Type char_type = {.kind = INT_T, .size = 1, .align = 1};
+static Type *expr(Function *, Node *);
+static Type *enumeration(Function *, Node *);
+static Type *record(Function *, Node *);
+static int64_t required_constant(Function *, Node *);
+
 static void unsupported(Parser *p, Node *n) {
     if (!p->syntax_only)
         error_at(p, n->tok, "unsupported construct: %s", n->kind);
 }
 
-static void check(Function *f, Node *n) {
-    Parser *p = f->p;
-    Node *a = n->child;
-    if (is(n, "block")) {
-        for (; a; a = a->next) check(f, a);
-    } else if (is(n, "return")) {
-        if (f->returns_void && a)
-            error_at(p, n->tok, "void function must not return a value");
-        if (!f->returns_void && !a)
-            error_at(p, n->tok, "non-void function must return a value");
-        if (a) check(f, a);
-    } else if (is(n, "number")) {
-        Sem *s = n->sem = alloc_mem(&p->function, sizeof(Sem));
-        char *end;
-        errno = 0;
-        long v = strtol(n->tok->text, &end, 0);
-        if (*end || errno || v > INT_MAX)
-            unsupported(p, n);
-        else s->value = (int)v;
-    } else if (is(n, "pos") || is(n, "neg")) {
-        check(f, a);
-    } else if (is(n, "+") || is(n, "-") || is(n, "*") || is(n, "/") || is(n, "%")) {
-        check(f, a);
-        check(f, a->next);
+static Sem *annotate(Function *f, Node *n) {
+    Sem *s = n->sem = alloc_mem(&f->p->function, sizeof(Sem));
+    s->type = &int_type;
+    return s;
+}
+
+static Type *derived(Function *f, Type *base, int kind, int size) {
+    Type *t = alloc_mem(&f->p->unit, sizeof(Type));
+    t->kind = kind;
+    t->base = base;
+    t->size = size;
+    t->align = kind == ARRAY_T ? base->align : size;
+    t->unsig = kind == PTR_T;
+    return t;
+}
+
+static Type *pointer(Function *f, Type *base) {
+    return derived(f, base, PTR_T, 8);
+}
+
+static Object *lookup(Function *f, Node *id) {
+    for (Object *o = f->objects; o; o = o->next)
+        if (!o->tag && !strcmp(id->tok->text, o->name)) return o;
+    return NULL;
+}
+
+static bool has(Node *specs, const char *kind) {
+    for (Node *s = specs->child; s; s = s->next)
+        if (is(s, kind)) return true;
+    return false;
+}
+
+static Type *base_type(Function *f, Node *specs) {
+    int size = 4;
+    bool unsig = has(specs, "unsigned");
+    for (Node *s = specs->child; s; s = s->next) {
+        if (is(s, "struct") || is(s, "union")) return record(f, s);
+        if (is(s, "enum")) return enumeration(f, s);
+        if (is(s, "typeof") || is(s, "typeof_unqual")) return expr(f, s->child);
+        if (is(s, "void")) return &void_type;
+        if (is(s, "bool") || is(s, "_Bool")) return &bool_type;
+        if (is(s, "char")) size = 1;
+        else if (is(s, "short")) size = 2;
+        else if (is(s, "long")) size = 8;
+        else if (is(s, "typename")) {
+            Object *o = lookup(f, s);
+            if (o && o->alias) return o->type;
+            unsupported(f->p, s);
+        } else if (!is(s, "int") && !is(s, "signed") && !is(s, "unsigned") &&
+                   !is(s, "const") && !is(s, "volatile") && !is(s, "restrict") &&
+                   !is(s, "typedef") && !is(s, "extern") && !is(s, "inline") &&
+                   !is(s, "static") && !is(s, "auto") && !is(s, "register") &&
+                   !is(s, "constexpr"))
+            unsupported(f->p, s);
+    }
+    if (size == 8) return unsig ? &ulong_type : &long_type;
+    if (size == 4) return unsig ? &uint_type : &int_type;
+    Type *t = derived(f, NULL, INT_T, size);
+    t->unsig = unsig;
+    return t;
+}
+
+static Type *integer(Parser *p, Node *n, Sem *s) {
+    const char *str = n->tok->text;
+    char *buf = alloc_mem(&p->function, strlen(str) + 1);
+    size_t len = 0;
+    for (; *str; str++) if (*str != '\'') buf[len++] = *str;
+    bool binary = buf[0] == '0' && (buf[1] == 'b' || buf[1] == 'B');
+    char *end;
+    errno = 0;
+    uint64_t v = strtoull(buf + (binary ? 2 : 0), &end, binary ? 2 : 0);
+    if (errno || end == buf + (binary ? 2 : 0))
+        error_at(p, n->tok, "invalid integer constant");
+    bool u = *end == 'u' || *end == 'U';
+    if (u) end++;
+    bool wide = *end == 'l' || *end == 'L';
+    if (wide) {
+        if (end[0] == end[1]) end++;
+        end++;
+    }
+    if (!u && (*end == 'u' || *end == 'U')) u = true, end++;
+    if (*end) unsupported(p, n);
+    s->value = (int64_t)v;
+    if (!wide && v <= INT_MAX) return u ? &uint_type : &int_type;
+    if (!wide && v <= UINT_MAX && (u || buf[0] == '0')) return &uint_type;
+    return u || v > INT64_MAX ? &ulong_type : &long_type;
+}
+
+static Type *declarator(Function *f, Node *d, Type *t, Node **id) {
+    for (; d; d = d->child) {
+        if (is(d, "id")) { *id = d; break; }
+        if (is(d, "ptr")) t = pointer(f, t);
+        else if (is(d, "func")) t = derived(f, t, FUNC_T, 0);
+        else if (is(d, "array")) {
+            Node *len = d->child->next;
+            int64_t count = len ? required_constant(f, len) : 0;
+            if ((len && count <= 0) || t->size == 0 || count > INT_MAX / t->size) {
+                error_at(f->p, d->tok, "invalid array size");
+                return &int_type;
+            }
+            t = derived(f, t, ARRAY_T, (int)count * t->size);
+        } else if (!is(d, "empty")) unsupported(f->p, d);
+    }
+    return t;
+}
+
+static Object *bind(Function *f, Node *d, Type *t, Node *specs, bool definition) {
+    Node *id = NULL;
+    t = declarator(f, d, t, &id);
+    if (!id) {
+        unsupported(f->p, d);
+        return NULL;
+    }
+    Object *o = lookup(f, id);
+    if (o && o->depth == f->depth) {
+        if (f->depth || (o->defined && definition))
+            error_at(f->p, id->tok, "redefinition of '%s'", o->name);
     } else {
-        unsupported(p, n);
+        o = alloc_mem(f->depth ? &f->p->function : &f->p->unit, sizeof(Object));
+        o->name = id->tok->text;
+        o->depth = f->depth;
+        o->next = f->objects;
+        f->objects = o;
+    }
+    o->type = t;
+    o->defined |= definition;
+    o->local |= has(specs, "static");
+    o->alias = has(specs, "typedef");
+    o->readonly = has(specs, "constexpr") || (has(specs, "const") && t->kind != PTR_T);
+    if (f->depth && !o->alias && t->kind != FUNC_T) {
+        if (o->local || has(specs, "extern")) unsupported(f->p, d);
+    }
+    annotate(f, d)->obj = o;
+    return o;
+}
+
+static Type *promote(Type *t) { return t->size < 4 ? &int_type : t; }
+
+static Type *common(Type *x, Type *y) {
+    x = promote(x);
+    y = promote(y);
+    if (x->size != y->size) return x->size > y->size ? x : y;
+    return x->unsig ? x : y;
+}
+
+static int64_t required_constant(Function *f, Node *n) {
+    int64_t value = 0;
+    expr(f, n);
+    if (!eval_integer(n, &value))
+        error_at(f->p, n->tok, "expected an integer constant expression");
+    return value;
+}
+
+static void assertion(Function *f, Node *n) {
+    if (!required_constant(f, n->child))
+        error_at(f->p, n->tok, "static assertion failed%s%s", n->child->next ? ": " : "",
+                 n->child->next ? n->child->next->tok->text : "");
+}
+
+static Member *member(Type *t, Node *id) {
+    for (Member *m = t->members; m; m = m->next)
+        if (!strcmp(m->name, id->tok->text)) return m;
+    return NULL;
+}
+
+static Type *record(Function *f, Node *n) {
+    Node *tag = n->child, *fields = tag->next;
+    Object *o = NULL;
+    if (is(tag, "id")) {
+        for (o = f->objects; o; o = o->next)
+            if (o->tag && !strcmp(o->name, tag->tok->text)) break;
+        if (o && !fields) return o->type;
+    }
+    Type *r = o && o->depth == f->depth && !o->type->size ? o->type :
+              derived(f, NULL, RECORD_T, 0);
+    r->is_union = is(n, "union");
+    r->align = 1;
+    if (is(tag, "id") && (!o || o->type != r)) {
+        Object *binding = alloc_mem(&f->p->unit, sizeof(Object));
+        binding->tag = true;
+        binding->name = tag->tok->text;
+        binding->type = r;
+        binding->depth = f->depth;
+        binding->next = f->objects;
+        f->objects = binding;
+    }
+    Member **tail = &r->members;
+    for (Node *field = fields ? fields->child : NULL; field; field = field->next) {
+        if (is(field, "static_assert")) { assertion(f, field); continue; }
+        Node *spec = field->child;
+        Type *base = base_type(f, spec);
+        if (!spec->next) unsupported(f->p, field);
+        for (Node *d = spec->next; d; d = d->next) {
+            Node *id = NULL;
+            Type *t = declarator(f, d, base, &id);
+            if (!id || !t->size || t->size > INT_MAX - r->size - 16) {
+                error_at(f->p, d->tok, "invalid member declaration");
+                continue;
+            }
+            if (member(r, id)) error_at(f->p, id->tok, "duplicate member");
+            Member *m = alloc_mem(&f->p->unit, sizeof(Member));
+            m->type = t;
+            m->name = id->tok->text;
+            if (!r->is_union) m->offset = (r->size + t->align - 1) & -t->align;
+            if (m->offset + t->size > r->size) r->size = m->offset + t->size;
+            if (t->align > r->align) r->align = t->align;
+            *tail = m;
+            tail = &m->next;
+        }
+    }
+    r->size = (r->size + r->align - 1) & -r->align;
+    return r;
+}
+
+static Type *enumeration(Function *f, Node *n) {
+    Type *t = &int_type;
+    Node *values = n->child->next;
+    if (is(values, "specs")) {
+        t = base_type(f, values);
+        values = values->next;
+    }
+    int64_t v = 0;
+    for (Node *e = values ? values->child : NULL; e; e = e->next) {
+        Node *id = e->child;
+        if (id->next) v = required_constant(f, id->next);
+        Object *o = bind(f, id, t, n, true);
+        o->constant = o->enumerator = true;
+        o->value = v;
+        v = (int64_t)((uint64_t)v + 1);
+    }
+    return t;
+}
+
+static Object *string_object(Parser *p, Node *n) {
+    Unit *unit = p->sema;
+    Object *o = alloc_mem(&p->unit, sizeof(Object));
+    int size = literal_bytes(p, n, &o->bytes) + 1;
+    char name[40];
+    int len = snprintf(name, sizeof name, "L.lrcc.str.%d", ++unit->literal_count);
+    o->name = intern(p, name, len);
+    o->type = alloc_mem(&p->unit, sizeof(Type));
+    *o->type = (Type){.kind = ARRAY_T, .size = size, .align = 1, .base = &char_type};
+    o->local = o->defined = o->readonly = true;
+    o->next = unit->strings;
+    unit->strings = o;
+    return o;
+}
+
+static Type *value(Function *f, Node *n) {
+    Type *t = expr(f, n);
+    if (t->kind == ARRAY_T) return pointer(f, t->base);
+    return t;
+}
+
+static void modifiable(Parser *p, Node *n) {
+    if (!sem(n)->lvalue || type(n)->kind == ARRAY_T || (sem(n)->obj && sem(n)->obj->readonly))
+        error_at(p, n->tok, "expected a modifiable lvalue");
+}
+
+static bool one_of(const char *op, const char *list) {
+    size_t n = strlen(op);
+    for (const char *s = list; *s;) {
+        size_t len = strcspn(s, " ");
+        if (len == n && !memcmp(op, s, n)) return true;
+        s += len;
+        if (*s) s++;
+    }
+    return false;
+}
+
+static Type *expr(Function *f, Node *n) {
+    Parser *p = f->p;
+    Node *a = n->child, *b = a ? a->next : NULL;
+    Sem *s = annotate(f, n);
+    if (is(n, "number")) {
+        s->type = integer(p, n, s);
+    } else if (is(n, "char")) {
+        unsigned char *data;
+        int count = literal_bytes(p, n, &data);
+        if (count != 1) error_at(p, n->tok, "expected a single character");
+        s->value = data[0];
+        if (n->tok->text[0] == 'u') s->type = &char_type;
+        else s->value = (signed char)data[0];
+    } else if (is(n, "string")) {
+        s->obj = string_object(p, n);
+        s->type = s->obj->type;
+        s->lvalue = true;
+    } else if (is(n, "true") || is(n, "false")) {
+        s->type = &bool_type;
+        s->value = is(n, "true");
+    } else if (is(n, "nullptr")) {
+        s->type = pointer(f, &void_type);
+    } else if (is(n, "id")) {
+        s->obj = lookup(f, n);
+        if (!s->obj) error_at(p, n->tok, "undeclared identifier '%s'", n->tok->text);
+        else {
+            s->type = s->obj->type;
+            s->lvalue = s->type->kind != FUNC_T && !s->obj->enumerator;
+            s->value = s->obj->value;
+        }
+    } else if (is(n, "call")) {
+        Type *t = expr(f, a);
+        if (t->kind == FUNC_T && is(a, "id")) s->type = t->base;
+        else if (sem(a)->obj) error_at(p, a->tok, "called object is not a function");
+        else unsupported(p, n);
+        for (Node *arg = b->child; arg; arg = arg->next) value(f, arg);
+    } else if (is(n, "type")) {
+        Node *id;
+        s->type = declarator(f, b, base_type(f, a), &id);
+    } else if (is(n, "cast")) {
+        s->type = expr(f, a);
+        value(f, b);
+    } else if (is(n, "sizeof") || is(n, "alignof")) {
+        Type *t = expr(f, a);
+        s->type = &ulong_type;
+        s->value = is(n, "sizeof") ? t->size : t->align;
+        if (!s->value) error_at(p, n->tok, "incomplete type");
+    } else if (is(n, ".") || is(n, "->")) {
+        Type *t = expr(f, a);
+        if (is(n, "->") && t->kind == PTR_T) t = t->base;
+        else if (is(n, "->")) error_at(p, n->tok, "expected a pointer");
+        Member *m = member(t, b);
+        if (!m) error_at(p, b->tok, "unknown member '%s'", b->tok->text);
+        else {
+            s->type = m->type;
+            s->value = m->offset;
+            s->lvalue = true;
+        }
+    } else if (is(n, "addr")) {
+        s->type = pointer(f, expr(f, a));
+        if (!sem(a)->lvalue) error_at(p, n->tok, "expected an lvalue");
+    } else if (is(n, "deref") || is(n, "index")) {
+        Type *t = value(f, a);
+        if (b) value(f, b);
+        if (t->kind != PTR_T) error_at(p, n->tok, "expected a pointer");
+        else s->type = t->base;
+        s->lvalue = true;
+    } else if (one_of(n->kind, "pre++ pre-- post++ post--")) {
+        s->type = value(f, a);
+        modifiable(p, a);
+    } else if (one_of(n->kind, "pos neg ~ !")) {
+        Type *t = value(f, a);
+        if (!is(n, "!")) s->type = promote(t);
+    } else if (is(n, "?:")) {
+        value(f, a);
+        Type *x = value(f, b);
+        Type *y = value(f, b->next);
+        s->type = common(x, y);
+    } else if (one_of(n->kind, "= += -= *= /= %= <<= >>= &= ^= |= , + - * / % & | ^ << >> == != < <= > >= && ||")) {
+        Type *x = value(f, a);
+        Type *y = value(f, b);
+        s->op_type = common(x, y);
+        if (one_of(n->kind, "= += -= *= /= %= <<= >>= &= ^= |=")) {
+            modifiable(p, a);
+            s->type = x;
+        } else if (is(n, ",")) s->type = y;
+        else if (is(n, "<<") || is(n, ">>")) s->type = s->op_type = promote(x);
+        else if (is(n, "-") && x->kind == PTR_T && y->kind == PTR_T) s->type = &long_type;
+        else if (!one_of(n->kind, "== != < <= > >= && ||")) s->type = s->op_type;
+    } else unsupported(p, n);
+    return s->type;
+}
+
+static void initialize(Function *f, Type *t, Node *n, int off, Init ***tail) {
+    if (is(n, "list")) {
+        Member *m = t->members;
+        int64_t index = 0;
+        bool incomplete = !t->size;
+        for (Node *it = n->child; it; it = it->next, index++) {
+            Node *v = it;
+            if (is(it, "designated")) {
+                Node *designator = it->child;
+                if (is(designator, "subscript") && t->kind == ARRAY_T)
+                    index = required_constant(f, designator->child);
+                else if (is(designator, "member") && t->kind == RECORD_T)
+                    m = member(t, designator->child);
+                else { unsupported(f->p, it); return; }
+                v = designator->next;
+            }
+            Type *sub = t;
+            int offset = 0;
+            if (t->kind == ARRAY_T) {
+                sub = t->base;
+                if (index < 0 || index >= (incomplete ? INT_MAX : t->size) / sub->size) {
+                    error_at(f->p, v->tok, "excess initializer for array");
+                    return;
+                }
+                offset = (int)index * sub->size;
+                if (incomplete && t->size < offset + sub->size) t->size = offset + sub->size;
+            } else if (t->kind == RECORD_T) {
+                if (!m) { error_at(f->p, v->tok, "excess initializer or unknown member"); return; }
+                sub = m->type;
+                offset = m->offset;
+                m = t->is_union ? NULL : m->next;
+            } else if (index) {
+                error_at(f->p, v->tok, "excess initializer for scalar");
+                return;
+            }
+            initialize(f, sub, v, off + offset, tail);
+        }
+        return;
+    }
+    if (t->kind == ARRAY_T && t->base->size == 1 && is(n, "string")) {
+        unsigned char *data;
+        int len = literal_bytes(f->p, n, &data);
+        if (!t->size) t->size = len + 1;
+        if (t->size < len) error_at(f->p, n->tok, "initializer string is too long");
+        for (int i = 0; i < t->size && i < len; i++) {
+            Init *init = alloc_mem(&f->p->function, sizeof(Init));
+            init->type = t->base;
+            init->offset = off + i;
+            init->value = data[i];
+            **tail = init;
+            *tail = &init->next;
+        }
+        return;
+    }
+    if (t->kind == ARRAY_T || t->kind == RECORD_T) { unsupported(f->p, n); return; }
+    Type *rhs = value(f, n);
+    if (rhs->kind == VOID_T) error_at(f->p, n->tok, "invalid void initializer");
+    Init *init = alloc_mem(&f->p->function, sizeof(Init));
+    init->type = t;
+    init->offset = off;
+    init->expr = n;
+    **tail = init;
+    *tail = &init->next;
+}
+
+static void reserve(Function *f, Object *o, Node *d) {
+    int size = o->type->size;
+    if (!size) error_at(f->p, d->tok, "object has incomplete type");
+    if (size / 8 + f->slots >= INT_MAX / 8 - 2)
+        error_at(f->p, d->tok, "stack frame too large");
+    else f->slots += size / 8 + !!(size % 8);
+    o->slot = f->slots;
+}
+
+static void declaration(Function *f, Node *n) {
+    Node *specs = n->child;
+    Type *t = base_type(f, specs);
+    for (Node *init = specs->next; init; init = init->next) {
+        Node *d = init->child;
+        if (!is(init, "init") || !d) { unsupported(f->p, init); continue; }
+        Object *o = bind(f, d, t, specs, d->next != NULL);
+        if (!o || o->alias || o->type->kind == FUNC_T) continue;
+        if (!f->depth && !has(specs, "extern")) o->tentative = true;
+        if (d->next) {
+            Init **tail = &sem(d)->init;
+            initialize(f, o->type, d->next, 0, &tail);
+            if (has(specs, "auto") && specs->child && !specs->child->next && sem(d)->init &&
+                sem(d)->init->expr) {
+                Type *rhs = type(sem(d)->init->expr);
+                o->type = sem(d)->init->type = rhs->kind == ARRAY_T ? pointer(f, rhs->base) : rhs;
+            }
+            if (!f->depth || has(specs, "constexpr")) {
+                bool aggregate = o->type->kind == RECORD_T || o->type->kind == ARRAY_T;
+                if (aggregate && o->type->size) o->bytes = alloc_mem(&f->p->unit, o->type->size);
+                for (Init *i = sem(d)->init; i; i = i->next) {
+                    int64_t v = i->value;
+                    if (i->expr && !eval_integer(i->expr, &v))
+                        error_at(f->p, d->tok, "initializer is not a constant expression");
+                    v = convert_integer(i->type, v);
+                    if (aggregate) {
+                        for (int j = 0; j < i->type->size; j++)
+                            o->bytes[i->offset + j] = (uint64_t)v >> (8 * j);
+                    } else o->value = v;
+                }
+                o->constant = has(specs, "constexpr");
+            }
+        } else if (has(specs, "constexpr"))
+            error_at(f->p, d->tok, "constexpr object requires an initializer");
+        if (f->depth) reserve(f, o, d);
     }
 }
 
+static Label *label(Function *f, Label **list, Token *tok) {
+    Label *l = alloc_mem(&f->p->function, sizeof(Label));
+    l->tok = tok;
+    l->id = ++f->labels;
+    l->next = *list;
+    *list = l;
+    return l;
+}
+
+static void check(Function *f, Node *n, bool loop) {
+    Parser *p = f->p;
+    Node *a = n->child, *b = a ? a->next : NULL;
+    if (is(n, "empty")) return;
+    if (is(n, "static_assert")) { assertion(f, n); return; }
+    if (is(n, "block") || is(n, "for")) {
+        Object *saved = f->objects;
+        f->depth++;
+        if (is(n, "block")) {
+            for (; a; a = a->next) check(f, a, loop);
+        } else {
+            if (is(a, "decl") || is(a, "expr")) check(f, a, loop);
+            else if (!is(a, "empty")) expr(f, a);
+            if (!is(b, "empty")) expr(f, b);
+            if (!is(b->next, "empty")) expr(f, b->next);
+            check(f, b->next->next, true);
+        }
+        f->objects = saved;
+        f->depth--;
+    } else if (is(n, "return")) {
+        if (f->result == &void_type && a)
+            error_at(p, n->tok, "void function must not return a value");
+        if (f->result != &void_type && !a)
+            error_at(p, n->tok, "non-void function must return a value");
+        if (a) value(f, a);
+    } else if (is(n, "decl")) declaration(f, n);
+    else if (is(n, "expr")) { if (a) expr(f, a); }
+    else if (is(n, "if") || is(n, "while")) {
+        expr(f, a);
+        check(f, b, loop || is(n, "while"));
+        if (b->next) check(f, b->next, loop);
+    } else if (is(n, "do")) {
+        check(f, a, true);
+        expr(f, b);
+    } else if (is(n, "labeled")) {
+        check(f, a, loop);
+        check(f, b, loop);
+    } else if (is(n, "goto") || is(n, "label")) {
+        Label *l = f->named_labels;
+        while (l && strcmp(l->tok->text, a->tok->text)) l = l->next;
+        if (!l) l = label(f, &f->named_labels, a->tok);
+        if (is(n, "label")) {
+            if (l->defined) error_at(p, a->tok, "duplicate label");
+            l->defined = true;
+        }
+        annotate(f, n)->value = l->id;
+    } else if (is(n, "switch")) {
+        Sem *outer = f->current_switch;
+        Sem *s = f->current_switch = annotate(f, n);
+        s->type = promote(expr(f, a));
+        check(f, b, loop);
+        f->current_switch = outer;
+    } else if (is(n, "case") || is(n, "default")) {
+        Sem *sw = f->current_switch;
+        if (!sw) { error_at(p, n->tok, "%s outside switch", n->kind); return; }
+        Label *l = label(f, &sw->cases, n->tok);
+        l->is_default = is(n, "default");
+        if (a) l->value = convert_integer(sw->type, required_constant(f, a));
+        for (Label *k = l->next; k; k = k->next)
+            if (k->is_default == l->is_default && k->value == l->value)
+                error_at(p, n->tok, "duplicate %s", n->kind);
+        annotate(f, n)->value = l->id;
+    } else if (is(n, "break") || is(n, "continue")) {
+        if (!loop && !(f->current_switch && is(n, "break")))
+            error_at(p, n->tok, "%s outside loop", n->kind);
+    } else unsupported(p, n);
+}
+
 void compile_external(Parser *p, Node *n) {
+    if (p->syntax_only && !p->verify) return;
+    if (!p->sema) p->sema = alloc_mem(&p->unit, sizeof(Unit));
+    Unit *unit = p->sema;
+    Function f = {.p = p, .objects = unit->globals};
+    if (is(n, "static_assert")) { assertion(&f, n); return; }
+    if (is(n, "decl")) {
+        declaration(&f, n);
+        unit->globals = f.objects;
+        return;
+    }
     if (!is(n, "function")) {
         unsupported(p, n);
         return;
     }
     Node *specs = n->child, *decl = specs->next;
-    if (!is(decl, "func") || !is(decl->child, "id")) {
-        unsupported(p, decl);
-        return;
+    Object *fn = bind(&f, decl, base_type(&f, specs), specs, true);
+    if (!fn || fn->type->kind != FUNC_T) { unsupported(p, decl); return; }
+    unit->globals = f.objects;
+    f.result = fn->type->base;
+    f.name = fn->name;
+    f.local = fn->local;
+    Node *func = decl;
+    while (!is(func, "func")) func = func->child;
+    Node *params = func->child->next;
+    f.depth = 1;
+    for (Node *param = params->child; param; param = param->next) {
+        Node *spec = param->child;
+        if (!spec || !spec->next) continue;
+        Object *o = bind(&f, spec->next, base_type(&f, spec), spec, true);
+        if (!o) continue;
+        if (o->type->kind == ARRAY_T) o->type = pointer(&f, o->type->base);
+        if (o->type->kind == RECORD_T) unsupported(p, param);
+        reserve(&f, o, spec);
     }
-    Function f = {.p = p, .name = decl->child->tok->text};
-    for (Node *s = specs->child; s; s = s->next) {
-        if (is(s, "static")) f.local = true;
-        else if (is(s, "void")) f.returns_void = true;
-        else if (!is(s, "int")) unsupported(p, s);
-    }
-    check(&f, decl->next);
-    if (!p->errors && !p->syntax_only) {
-        lower(&f, decl->next);
-        emit_x86(&f);
-    }
+    for (Node *s = decl->next->child; s; s = s->next) check(&f, s, false);
+    for (Label *l = f.named_labels; l; l = l->next)
+        if (!l->defined) error_at(p, l->tok, "undefined label '%s'", l->tok->text);
+    if (!p->errors && !p->syntax_only) lower(&f, params, decl->next);
+}
+
+void compile_unit_end(Parser *p) {
+    Unit *unit = p->sema;
+    if (!unit || p->syntax_only || p->dump_ir || p->errors) return;
+    for (Object *o = unit->globals; o; o = o->next)
+        if (!o->alias && !o->enumerator && o->type->kind != FUNC_T &&
+            (o->defined || o->tentative))
+            emit_object(p, o);
+    for (Object *o = unit->strings; o; o = o->next) emit_object(p, o);
 }

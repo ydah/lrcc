@@ -2,31 +2,100 @@
 #define LRCC_IR_H
 
 #include "src/lrcc.h"
+#include <stdint.h>
 #include <string.h>
 
 static inline bool is(Node *n, const char *kind) {
     return n && !strcmp(n->kind, kind);
 }
 
+typedef struct Type Type;
+typedef struct Member {
+    const char *name;
+    Type *type;
+    int offset;
+    struct Member *next;
+} Member;
+
+struct Type {
+    enum { VOID_T, BOOL_T, INT_T, PTR_T, ARRAY_T, FUNC_T, RECORD_T } kind;
+    int size, align;
+    bool unsig, is_union;
+    Member *members;
+    Type *base;
+};
+
+typedef struct Object {
+    const char *name;
+    Type *type;
+    int depth, slot;
+    bool tag, alias, defined, local, readonly, tentative, constant, enumerator;
+    int64_t value;
+    unsigned char *bytes;
+    struct Object *next;
+} Object;
+
 typedef struct {
-    int value;
+    Object *globals, *strings;
+    int literal_count;
+} Unit;
+
+typedef struct Init {
+    Type *type;
+    int offset;
+    Node *expr;
+    int64_t value;
+    struct Init *next;
+} Init;
+
+typedef struct Label {
+    Token *tok;
+    int id;
+    bool defined, is_default;
+    int64_t value;
+    struct Label *next;
+} Label;
+
+typedef struct {
+    Type *type, *op_type;
+    Label *cases;
+    Init *init;
+    Object *obj;
+    int64_t value;
+    bool lvalue;
 } Sem;
 
+static inline Sem *sem(Node *n) { return n->sem; }
+static inline Type *type(Node *n) { return sem(n)->type; }
+
 typedef struct Inst {
-    const char *op;
+    const char *op, *name;
+    Type *type;
     int dest, a, b;
+    int64_t imm;
+    int *args;
     struct Inst *next;
 } Inst;
 
 typedef struct {
     Parser *p;
     const char *name;
-    bool local, returns_void;
-    int slots;
+    bool local;
+    Type *result;
+    Object *objects;
+    Label *named_labels;
+    Sem *current_switch;
+    int slots, depth, labels, next_break, next_continue;
     Inst *first, *last;
 } Function;
 
-void lower(Function *, Node *);
+extern Type int_type, long_type;
+void lower(Function *, Node *params, Node *body);
 void emit_x86(Function *);
+void emit_object(Parser *, Object *);
+int literal_bytes(Parser *, Node *, unsigned char **);
+int64_t convert_integer(Type *, int64_t);
+bool fold_binary(const char *, Type *, int64_t, int64_t, int64_t *);
+bool eval_integer(Node *, int64_t *);
 
 #endif

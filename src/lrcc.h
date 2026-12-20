@@ -51,6 +51,7 @@ void error_at(Parser *, Token *, const char *, ...);
 void warning_at(Parser *, Token *, const char *, ...);
 Token *preprocess(Parser *, const char *);
 void print_tokens(FILE *, Token *, bool);
+void compile_unit_end(Parser *);
 void compile_external(Parser *, Node *);
 bool verify_diagnostics(Parser *);
 int translate(Parser *, const char *);

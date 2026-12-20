@@ -1,28 +1,144 @@
 #include "src/ir/ir.h"
 #include <assert.h>
+#include <inttypes.h>
 
-static void instruction(FILE *out, Inst *i) {
+static const char *arg_regs[] = {"%rdi", "%rsi", "%rdx", "%rcx", "%r8", "%r9"};
+
+static void normalize(FILE *out, Type *t) {
+    if (t->kind == BOOL_T) fputs("\ttestq %rax, %rax\n\tsetne %al\n\tmovzbl %al, %eax\n", out);
+    else if (t->size == 1) fputs(t->unsig ? "\tmovzbq %al, %rax\n" : "\tmovsbq %al, %rax\n", out);
+    else if (t->size == 2) fputs(t->unsig ? "\tmovzwq %ax, %rax\n" : "\tmovswq %ax, %rax\n", out);
+    else if (t->size == 4) fputs(t->unsig ? "\tmovl %eax, %eax\n" : "\tcltq\n", out);
+}
+
+static void binary(FILE *out, Inst *i) {
+    Type *t = i->type;
+    bool u = t->unsig;
     const char *op = i->op;
+    const char *mnemonic = NULL;
+    if (!strcmp(op, "+")) mnemonic = "add";
+    else if (!strcmp(op, "-")) mnemonic = "sub";
+    else if (!strcmp(op, "*")) mnemonic = "imul";
+    else if (!strcmp(op, "&")) mnemonic = "and";
+    else if (!strcmp(op, "|")) mnemonic = "or";
+    else if (!strcmp(op, "^")) mnemonic = "xor";
+    if (mnemonic) {
+        fprintf(out, "\t%sq %%rcx, %%rax\n", mnemonic);
+    } else if (!strcmp(op, "/") || !strcmp(op, "%")) {
+        if (u && t->size == 4) fputs("\tmovl %eax, %eax\n\tmovl %ecx, %ecx\n", out);
+        fputs(u ? "\txorl %edx, %edx\n\tdivq %rcx\n" : "\tcqto\n\tidivq %rcx\n", out);
+        if (*op == '%') fputs("\tmovq %rdx, %rax\n", out);
+    } else if (!strcmp(op, "<<") || !strcmp(op, ">>")) {
+        if (u && t->size == 4) fputs("\tmovl %eax, %eax\n", out);
+        fprintf(out, "\t%sq %%cl, %%rax\n", *op == '<' ? "shl" : u ? "shr" : "sar");
+    } else {
+        const char *cc = NULL;
+        if (!strcmp(op, "==")) cc = "e";
+        if (!strcmp(op, "!=")) cc = "ne";
+        if (!strcmp(op, ">")) cc = u ? "a" : "g";
+        if (!strcmp(op, ">=")) cc = u ? "ae" : "ge";
+        if (!strcmp(op, "<")) cc = u ? "b" : "l";
+        if (!strcmp(op, "<=")) cc = u ? "be" : "le";
+        assert(cc);
+        fputs(t->size == 4 ? "\tcmpl %ecx, %eax\n" : "\tcmpq %rcx, %rax\n", out);
+        fprintf(out, "\tset%s %%al\n\tmovzbl %%al, %%eax\n", cc);
+    }
+}
+
+static void call(Function *f, Inst *i) {
+    FILE *out = f->p->out;
+    int count = (int)i->imm;
+    int stack = count > 6 ? count - 6 : 0;
+    if (stack % 2) fputs("\tsubq $8, %rsp\n", out);
+    for (int k = count - 1; k >= 6; k--)
+        fprintf(out, "\tpushq -%d(%%rbp)\n", i->args[k] * 8);
+    for (int k = 0; k < count && k < 6; k++)
+        fprintf(out, "\tmovq -%d(%%rbp), %s\n", i->args[k] * 8, arg_regs[k]);
+    fprintf(out, "\txorl %%eax, %%eax\n\tcall %s%s\n", f->p->darwin ? "_" : "", i->name);
+    if (stack) fprintf(out, "\taddq $%d, %%rsp\n", (stack + stack % 2) * 8);
+}
+
+static void instruction(Function *f, Inst *i) {
+    FILE *out = f->p->out;
+    const char *op = i->op;
+    if (i->a) fprintf(out, "\tmovq -%d(%%rbp), %%rax\n", i->a * 8);
+    if (i->b) fprintf(out, "\tmovq -%d(%%rbp), %%rcx\n", i->b * 8);
     if (!strcmp(op, "const")) {
-        fprintf(out, "\tmovl $%d, %%eax\n", i->a);
+        fprintf(out, "\tmovabsq $%" PRId64 ", %%rax\n", i->imm);
     } else if (!strcmp(op, "ret")) {
-        if (i->a) fprintf(out, "\tmovl -%d(%%rbp), %%eax\n", i->a * 8);
-        else fputs("\txorl %eax, %eax\n", out);
+        if (!i->a) fputs("\txorl %eax, %eax\n", out);
+        normalize(out, f->result);
         fputs("\tleave\n\tret\n", out);
         return;
-    } else {
-        fprintf(out, "\tmovl -%d(%%rbp), %%eax\n", i->a * 8);
-        fprintf(out, "\tmovl -%d(%%rbp), %%ecx\n", i->b * 8);
-        if (!strcmp(op, "+")) fputs("\taddl %ecx, %eax\n", out);
-        else if (!strcmp(op, "-")) fputs("\tsubl %ecx, %eax\n", out);
-        else if (!strcmp(op, "*")) fputs("\timull %ecx, %eax\n", out);
-        else {
-            assert(!strcmp(op, "/") || !strcmp(op, "%"));
-            fputs("\tcltd\n\tidivl %ecx\n", out);
-            if (*op == '%') fputs("\tmovl %edx, %eax\n", out);
+    } else if (!strcmp(op, "label")) {
+        fprintf(out, "L.%s.%d:\n", f->name, (int)i->imm);
+        return;
+    } else if (*op == 'j') {
+        if (i->a) fputs("\ttestq %rax, %rax\n", out);
+        fprintf(out, "\t%s L.%s.%d\n", op, f->name, (int)i->imm);
+        return;
+    } else if (!strcmp(op, "param")) {
+        int k = (int)i->imm;
+        if (k < 6) fprintf(out, "\tmovq %s, %%rax\n", arg_regs[k]);
+        else fprintf(out, "\tmovq %d(%%rbp), %%rax\n", (k - 4) * 8);
+    } else if (!strcmp(op, "call")) {
+        call(f, i);
+    } else if (!strcmp(op, "alloca")) {
+        fprintf(out, "\tleaq -%d(%%rbp), %%rax\n", (int)i->imm * 8);
+    } else if (!strcmp(op, "global")) {
+        fprintf(out, "\tmovq %s%s@GOTPCREL(%%rip), %%rax\n", f->p->darwin ? "_" : "", i->name);
+    } else if (!strcmp(op, "symbol")) {
+        fprintf(out, "\tleaq %s%s(%%rip), %%rax\n", f->p->darwin ? "_" : "", i->name);
+    } else if (!strcmp(op, "zero")) {
+        fprintf(out, "\tmovq %%rax, %%rdi\n\tmovl $%d, %%ecx\n", (int)i->imm);
+        fputs("\txorl %eax, %eax\n\trep stosb\n", out);
+        return;
+    } else if (!strcmp(op, "load")) {
+        switch (i->type->size) {
+        case 1: fputs("\tmovzbq (%rax), %rax\n", out); break;
+        case 2: fputs("\tmovzwq (%rax), %rax\n", out); break;
+        case 4: fputs("\tmovl (%rax), %eax\n", out); break;
+        case 8: fputs("\tmovq (%rax), %rax\n", out); break;
+        default: assert(0);
         }
+    } else if (!strcmp(op, "store")) {
+        fputs("\txchgq %rcx, %rax\n", out);
+        normalize(out, i->type);
+        switch (i->type->size) {
+        case 1: fputs("\tmovb %al, (%rcx)\n", out); break;
+        case 2: fputs("\tmovw %ax, (%rcx)\n", out); break;
+        case 4: fputs("\tmovl %eax, (%rcx)\n", out); break;
+        case 8: fputs("\tmovq %rax, (%rcx)\n", out); break;
+        default: assert(0);
+        }
+    } else if (!strcmp(op, "neg")) fputs("\tnegq %rax\n", out);
+    else if (!strcmp(op, "~")) fputs("\tnotq %rax\n", out);
+    else if (!strcmp(op, "!") || !strcmp(op, "bool")) {
+        fputs("\ttestq %rax, %rax\n", out);
+        fprintf(out, "\tset%s %%al\n\tmovzbl %%al, %%eax\n", *op == '!' ? "e" : "ne");
+    } else if (strcmp(op, "cast")) binary(out, i);
+    if (strcmp(op, "store")) normalize(out, i->type);
+    fprintf(out, "\tmovq %%rax, -%d(%%rbp)\n", i->dest * 8);
+}
+
+void emit_object(Parser *p, Object *o) {
+    FILE *out = p->out;
+    const char *prefix = p->darwin ? "_" : "";
+    if (o->readonly && o->defined)
+        fputs(p->darwin ? "\t.const\n" : "\t.section .rodata\n", out);
+    else fputs(o->defined || p->darwin ? "\t.data\n" : "\t.bss\n", out);
+    if (!o->local) fprintf(out, "\t.globl %s%s\n", prefix, o->name);
+    if (!p->darwin) fprintf(out, "\t.type %s, @object\n", o->name);
+    fprintf(out, "\t.balign %d\n%s%s:\n", o->type->align, prefix, o->name);
+    if (!o->defined) fprintf(out, "\t.zero %d\n", o->type->size);
+    else if (o->bytes) {
+        for (int k = 0; k < o->type->size; k++) fprintf(out, "\t.byte %u\n", o->bytes[k]);
+    } else {
+        const char *directive = o->type->size == 8 ? "quad" : o->type->size == 4 ? "long" :
+                                o->type->size == 2 ? "short" : "byte";
+        fprintf(out, "\t.%s %" PRId64 "\n", directive, o->value);
     }
-    fprintf(out, "\tmovl %%eax, -%d(%%rbp)\n", i->dest * 8);
+    if (!p->darwin) fprintf(out, "\t.size %s, .-%s\n", o->name, o->name);
 }
 
 void emit_x86(Function *f) {
@@ -34,6 +150,6 @@ void emit_x86(Function *f) {
     fprintf(out, "%s%s:\n", prefix, f->name);
     fputs("\tpushq %rbp\n\tmovq %rsp, %rbp\n", out);
     fprintf(out, "\tsubq $%d, %%rsp\n", (f->slots * 8 + 15) & ~15);
-    for (Inst *i = f->first; i; i = i->next) instruction(out, i);
+    for (Inst *i = f->first; i; i = i->next) instruction(f, i);
     if (!f->p->darwin) fprintf(out, "\t.size %s, .-%s\n", f->name, f->name);
 }

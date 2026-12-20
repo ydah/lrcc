@@ -156,7 +156,7 @@ int main(int argc, char **argv) {
     options.opts = alloc_mem(&driver, argc * sizeof(char *));
     Input *inputs = alloc_mem(&driver, argc * sizeof(Input));
     Language lang = AUTO;
-    char **link = alloc_mem(&driver, (argc + 7) * sizeof(char *));
+    char **link = alloc_mem(&driver, (argc + 8) * sizeof(char *));
     int count = 0, nlink = 0;
     link[nlink++] = "cc";
 #ifdef __APPLE__
@@ -260,6 +260,7 @@ int main(int argc, char **argv) {
     if (linking) {
         char *exe = temporary(".out");
         link[nlink++] = join(options.include_dir, "/../liblrcc.a");
+        if (!options.darwin) link[nlink++] = "-latomic";
         link[nlink++] = "-o";
         link[nlink++] = exe;
         cc(link);

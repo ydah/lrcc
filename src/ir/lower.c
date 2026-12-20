@@ -100,6 +100,65 @@ static void evaluate_bounds(Function *f, Type *t) {
         t->extent = scale(f, converted(f, t->bound, &long_type), t->base);
 }
 
+// The generic libatomic ABI passes the size first and all values by address.
+static int atomic_op(Function *f, const char *op, Type *t, int addr, int value, int expected) {
+    bool write = !strcmp(op, "atomic_store");
+    int result = !write && !expected && indirect(t) ? temporary(f, t) : 0;
+    if (t->size > 8 || (t->size & (t->size - 1))) {
+        int *args = alloc_mem(&f->p->function, 6 * sizeof *args);
+        Type **types = alloc_mem(&f->p->function, 6 * sizeof *types);
+        int count = 0;
+        args[count++] = constant(f, &long_type, t->size);
+        args[count++] = addr;
+        if (expected) args[count++] = expected;
+        if (value) args[count++] = value;
+        int output = result ? local(f, result) : 0;
+        if (result) args[count++] = output;
+        args[count++] = constant(f, &int_type, 5);
+        if (expected) args[count++] = constant(f, &int_type, 5);
+        for (int k = 0; k < count; k++) types[k] = &long_type;
+        Inst *i = emit(f, "call", expected ? &bool_type : &int_type, 0, 0);
+        i->name = expected ? "__atomic_compare_exchange" : write ? "__atomic_store" :
+                  value ? "__atomic_exchange" : "__atomic_load";
+        i->imm = count;
+        i->args = args;
+        i->arg_types = types;
+        return expected ? i->dest : write ? value : output;
+    }
+    Inst *i = emit(f, op, expected ? &bool_type : t, addr, value);
+    i->from = t;
+    i->result_slot = result;
+    if (expected) {
+        i->args = alloc_mem(&f->p->function, sizeof(int));
+        i->args[0] = expected;
+        i->imm = 1;
+    }
+    return write ? value : i->dest;
+}
+
+static int atomic_update(Function *f, const char *op, Type *t, Type *calc,
+                         int addr, int rhs, bool post) {
+    if (calc->kind != FLOAT_T && t->kind != BOOL_T && !t->bits &&
+        (!strcmp(op, "+") || !strcmp(op, "-"))) {
+        int delta = *op == '+' ? rhs : emit(f, "neg", t, rhs, 0)->dest;
+        int prev = atomic_op(f, "atomic_add", t, addr, delta, 0);
+        return post ? prev : emit(f, "+", t, prev, delta)->dest;
+    }
+    // Evaluate both operands once. On failure cmpxchg refreshes expected for the retry.
+    int expected = local(f, temporary(f, t));
+    store(f, t, expected, atomic_op(f, "atomic_load", t, addr, 0, 0));
+    int retry = ++f->labels;
+    branch(f, "label", 0, retry);
+    int prev = indirect(t) ? expected : emit(f, "load", t, expected, 0)->dest;
+    int left = convert(f, prev, t, calc);
+    int next = calc->bits > 64 ? wide(f, wide_op(op), calc, calc, left, rhs)
+                               : emit(f, op, calc, left, rhs)->dest;
+    int desired = convert(f, next, calc, t);
+    int ok = atomic_op(f, "atomic_compare_exchange", t, addr, desired, expected);
+    branch(f, "jz", ok, retry);
+    return post ? prev : desired;
+}
+
 static int initialize_local(Function *f, Node *d, Node *initializer) {
     Object *o = sem(d)->obj;
     int addr = local(f, o->slot);
@@ -164,6 +223,7 @@ static int expr(Function *f, Node *n) {
     if (t->kind == FUNC_T && (is(n, "id") || is(n, "deref"))) return address(f, n);
     if (sem(n)->lvalue) {
         int addr = address(f, n);
+        if (t->nonatomic) return atomic_op(f, "atomic_load", t->nonatomic, addr, 0, 0);
         return t->kind == ARRAY_T || indirect(t) ? addr : emit(f, "load", t, addr, 0)->dest;
     }
     if (sem(n)->limbs) return wide_literal(f, t, sem(n)->limbs);
@@ -213,11 +273,13 @@ static int expr(Function *f, Node *n) {
     if (is(n, "?:") || is(n, "&&") || is(n, "||")) return conditional(f, n);
     if (!b && (!strncmp(n->kind, "post", 4) || !strncmp(n->kind, "pre", 3))) {
         int addr = address(f, a);
-        int old = t->bits > 64 ? store(f, t, local(f, temporary(f, t)), addr)
-                               : emit(f, "load", t, addr, 0)->dest;
         int step = t->kind == PTR_T ? byte_size(f, t->base) : constant(f, &int_type, 1);
         if (t->kind == FLOAT_T || t->bits > 64) step = convert(f, step, &int_type, t);
         const char *op = strchr(n->kind, '+') ? "+" : "-";
+        if (type(a)->nonatomic)
+            return atomic_update(f, op, t, t, addr, step, !strncmp(n->kind, "post", 4));
+        int old = t->bits > 64 ? store(f, t, local(f, temporary(f, t)), addr)
+                               : emit(f, "load", t, addr, 0)->dest;
         int next = t->bits > 64 ? wide(f, wide_op(op), t, t, old, step)
                                 : emit(f, op, t, old, step)->dest;
         int result = store(f, t, addr, next);
@@ -228,8 +290,19 @@ static int expr(Function *f, Node *n) {
     bool assign = op[len - 1] == '=' && !is(n, "==") && !is(n, "!=") &&
                   !is(n, "<=") && !is(n, ">=");
     int addr = assign ? address(f, a) : 0;
-    if (is(n, "=")) return store(f, t, addr, converted(f, b, t));
+    if (is(n, "=")) {
+        int v = converted(f, b, t);
+        if (type(a)->nonatomic) return atomic_op(f, "atomic_store", t, addr, v, 0);
+        return store(f, t, addr, v);
+    }
     if (assign) op = intern(f->p, op, len - 1);
+    if (assign && type(a)->nonatomic) {
+        Type *calc = sem(n)->op_type;
+        int rhs = expr(f, b);
+        if (t->kind == PTR_T) rhs = scale(f, rhs, t->base);
+        else if (strcmp(op, "<<") && strcmp(op, ">>")) rhs = convert(f, rhs, type(b), calc);
+        return atomic_update(f, op, t, calc, addr, rhs, false);
+    }
     int x = assign ? (t->bits > 64 ? addr : emit(f, "load", t, addr, 0)->dest) : expr(f, a);
     if (is(n, "pos")) return x;
     if (!b && t->bits > 64) return wide(f, wide_op(op), t, t, x, 0);

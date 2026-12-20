@@ -119,6 +119,29 @@ static void emit_wide(Function *f, Inst *i) {
     else fputs("\tmovl %eax, %eax\n", out);
 }
 
+static void emit_atomic(FILE *out, Inst *i) {
+    Type *t = i->from;
+    int size = t->size;
+    const char *ax = size == 1 ? "%al" : size == 2 ? "%ax" : size == 4 ? "%eax" : "%rax";
+    const char *cx = size == 1 ? "%cl" : size == 2 ? "%cx" : size == 4 ? "%ecx" : "%rcx";
+    if (t->kind == RECORD_T && i->b) fprintf(out, "\tmov (%%rcx), %s\n", cx);
+    if (i->args) {
+        fputs("\tmovq %rax, %rdi\n", out);
+        fprintf(out, "\tmovq -%d(%%rbp), %%rdx\n\tmov (%%rdx), %s\n", i->args[0] * 8, ax);
+        fprintf(out, "\tlock cmpxchg %s, (%%rdi)\n\tje 1f\n\tmov %s, (%%rdx)\n1:\n", cx, ax);
+        fputs("\tsete %al\n\tmovzbl %al, %eax\n", out);
+        return;
+    }
+    if (!strcmp(i->op, "atomic_load")) fprintf(out, "\tmov (%%rax), %s\n", cx);
+    else if (!strcmp(i->op, "atomic_add")) fprintf(out, "\tlock xadd %s, (%%rax)\n", cx);
+    else fprintf(out, "\txchg %s, (%%rax)\n", cx);
+    if (i->result_slot) {
+        fprintf(out, "\tleaq -%d(%%rbp), %%rax\n\tmov %s, (%%rax)\n", i->result_slot * 8, cx);
+    } else if (size == 1) fputs("\tmovzbl %cl, %eax\n", out);
+    else if (size == 2) fputs("\tmovzwl %cx, %eax\n", out);
+    else fputs("\tmovq %rcx, %rax\n", out);
+}
+
 static void instruction(Function *f, Inst *i, Arguments *params) {
     if (i->location) {
         location(f->p, i->location);
@@ -179,6 +202,8 @@ static void instruction(Function *f, Inst *i, Arguments *params) {
         if (!i->b) fprintf(out, "\tmovl $%d, %%ecx\n", (int)i->imm);
         fputs("\txorl %eax, %eax\n\trep stosb\n", out);
         return;
+    } else if (!strncmp(op, "atomic_", 7)) {
+        emit_atomic(out, i);
     } else if (!strcmp(op, "load")) {
         switch (i->type->size) {
         case 1: fputs("\tmovzbq (%rax), %rax\n", out); break;

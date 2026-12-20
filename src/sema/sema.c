@@ -72,14 +72,36 @@ static Type *bitint(Function *f, Node *n, int64_t bits, bool unsig) {
     return t;
 }
 
-static Type *base_type(Function *f, Node *specs) {
+static Type *atomic_type(Function *f, Node *n, Type *base) {
+    if (!base->size || base->kind == ARRAY_T || base->kind == OPAQUE_T ||
+        (n->child && is(n, "_Atomic") && base->nonatomic)) {
+        error_at(f->p, n->tok, "invalid atomic type");
+        return &int_type;
+    }
+    if (base->nonatomic) return base;
+    Type *t = alloc_mem(&f->p->unit, sizeof *t);
+    *t = *base;
+    t->nonatomic = base;
+    if (t->size <= 16 && !(t->size & (t->size - 1))) t->align = t->size;
+    return t;
+}
+
+static Type *specifier_type(Function *f, Node *specs) {
     int size = 4;
     bool unsig = has(specs, "unsigned");
     for (Node *s = specs->child; s; s = s->next) {
+        if (is(s, "_Atomic")) {
+            if (!s->child) continue;
+            Node *spec = s->child->child;
+            if (!spec->next && (has(spec, "const") || has(spec, "volatile") || has(spec, "restrict")))
+                error_at(f->p, s->tok, "invalid atomic type");
+            return expr(f, s->child);
+        }
         if (is(s, "struct") || is(s, "union")) return record(f, s);
         if (is(s, "enum")) return enumeration(f, s);
         if (is(s, "_BitInt")) return bitint(f, s, required_constant(f, s->child), unsig);
-        if (is(s, "typeof") || is(s, "typeof_unqual")) return expr(f, s->child);
+        if (is(s, "typeof")) return expr(f, s->child);
+        if (is(s, "typeof_unqual")) return unqualified(expr(f, s->child));
         if (is(s, "void")) return &void_type;
         if (is(s, "float")) return &float_type;
         if (is(s, "double")) return has(specs, "long") ? &long_double_type : &double_type;
@@ -134,6 +156,13 @@ static Type *wide_number(Function *f, Node *n, Sem *s, const char *digits, const
         s->limbs = alloc_mem(&f->p->function, t->size);
         memcpy(s->limbs, words, t->size);
     }
+    return t;
+}
+
+static Type *base_type(Function *f, Node *specs) {
+    Type *t = specifier_type(f, specs);
+    for (Node *s = specs->child; s; s = s->next)
+        if (is(s, "_Atomic")) return atomic_type(f, s, t);
     return t;
 }
 
@@ -242,8 +271,11 @@ static Type *array_type(Function *f, Node *d, Type *base) {
 static Type *declarator(Function *f, Node *d, Type *t, Node **id) {
     for (; d; d = d->child) {
         if (is(d, "id")) { *id = d; break; }
-        if (is(d, "ptr")) t = pointer(f, t);
-        else if (is(d, "func")) {
+        if (is(d, "ptr")) {
+            t = pointer(f, t);
+            for (Node *q = d->attrs; q; q = q->next)
+                if (is(q, "_Atomic")) t = atomic_type(f, q, t);
+        } else if (is(d, "func")) {
             if (t->kind == ARRAY_T || t->kind == FUNC_T)
                 error_at(f->p, d->tok, "invalid function return type");
             t = derived(f, t, FUNC_T, 0);
@@ -291,6 +323,8 @@ static Type *declarator(Function *f, Node *d, Type *t, Node **id) {
 
 static bool compatible(Type *a, Type *b) {
     if (a == b) return true;
+    if (a->nonatomic || b->nonatomic)
+        return a->nonatomic && b->nonatomic && compatible(a->nonatomic, b->nonatomic);
     if (a->kind != b->kind || a->unsig != b->unsig || a->bits != b->bits) return false;
     if (a->kind == RECORD_T) return false;
     if (a->size != b->size && !(a->kind == ARRAY_T && (!a->size || !b->size))) return false;
@@ -521,7 +555,7 @@ static Type *value(Function *f, Node *n) {
     if (t->kind == FUNC_T) return pointer(f, t);
     if (t->kind == OPAQUE_T)
         error_at(f->p, n->tok, "unsupported non-scalar value");
-    return t;
+    return unqualified(t);
 }
 
 static void check_va_list(Function *f, Node *n) {
@@ -566,7 +600,7 @@ static bool one_of(const char *op, const char *list) {
 }
 
 static Type *generic_selection(Function *f, Node *n) {
-    Type *control = expr(f, n->child);
+    Type *control = unqualified(expr(f, n->child));
     if (control->kind == ARRAY_T) control = pointer(f, control->base);
     if (control->kind == FUNC_T) control = pointer(f, control);
     Node *match = NULL, *fallback = NULL;
@@ -636,6 +670,8 @@ static bool record_abi(Type *t) {
 }
 
 static void check_record(Parser *p, Node *n, Type *to, Type *from) {
+    to = unqualified(to);
+    from = unqualified(from);
     if ((to->kind == RECORD_T || from->kind == RECORD_T) && !compatible(to, from))
         error_at(p, n->tok, "incompatible record types");
 }
@@ -736,6 +772,7 @@ static Type *expr(Function *f, Node *n) {
         if (is(n, "->") && t->kind == PTR_T) t = t->base;
         else if (is(n, "->")) error_at(p, n->tok, "expected a pointer");
         if (t->kind == OPAQUE_T) { unsupported(p, n); return s->type; }
+        if (t->nonatomic) error_at(p, n->tok, "member access on an atomic record");
         Member *m = member(t, b);
         if (!m) error_at(p, b->tok, "unknown member '%s'", b->tok->text);
         else {
@@ -973,6 +1010,8 @@ static void declaration(Function *f, Node *n) {
             continue;
         }
         Unit *unit = f->p->sema;
+        if (o->type->nonatomic && has(specs, "constexpr"))
+            error_at(f->p, d->tok, "invalid atomic type for constexpr");
         if (f->depth && o->local) {
             char name[40];
             int len = snprintf(name, sizeof name, "L.lrcc.static.%d", ++unit->literal_count);
@@ -988,7 +1027,7 @@ static void declaration(Function *f, Node *n) {
             initialize(f, o->type, d->next, 0, &tail);
             if (has(specs, "auto") && specs->child && !specs->child->next && sem(d)->init &&
                 sem(d)->init->expr) {
-                Type *rhs = type(sem(d)->init->expr);
+                Type *rhs = unqualified(type(sem(d)->init->expr));
                 o->type = sem(d)->init->type = rhs->kind == ARRAY_T ? pointer(f, rhs->base) : rhs;
             }
             if (!f->depth || o->local || has(specs, "constexpr")) {

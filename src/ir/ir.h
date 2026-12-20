@@ -25,7 +25,7 @@ struct Type {
     int arity;
     Type **params;
     Member *members;
-    Type *base;
+    Type *base, *nonatomic;
     Node *bound;
     int extent;
 };
@@ -37,6 +37,8 @@ static inline int width(Type *t) {
     int bits = t->bits ? t->bits : t->size * 8;
     return t->unsig ? bits : -bits;
 }
+
+static inline Type *unqualified(Type *t) { return t->nonatomic ? t->nonatomic : t; }
 
 typedef struct Reloc {
     int offset;

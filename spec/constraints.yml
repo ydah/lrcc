@@ -138,6 +138,9 @@
   invalid: tests/sema/float.c
 - paragraph: 6.5.6p3
   summary: Decimal floating operand restrictions on products and quotients
+  diagnostic: "mixed decimal and binary floating operands for *"
+  valid: tests/run/mixed-float.c
+  invalid: tests/sema/decimal-mix.c
 - paragraph: 6.5.7p2
   summary: Addition of numbers or pointer and integer
   diagnostic: invalid operands
@@ -150,6 +153,9 @@
   invalid: tests/sema/operators.c
 - paragraph: 6.5.7p4
   summary: Decimal floating operand restrictions on addition and subtraction
+  diagnostic: "mixed decimal and binary floating operands for -"
+  valid: tests/run/mixed-float.c
+  invalid: tests/sema/decimal-mix.c
 - paragraph: 6.5.8p2
   summary: Integer operands for shifts
   diagnostic: invalid operands for floating-point operation
@@ -162,6 +168,9 @@
   invalid: tests/sema/operators.c
 - paragraph: 6.5.9p3
   summary: Decimal floating operand restrictions on ordering
+  diagnostic: "mixed decimal and binary floating operands for <"
+  valid: tests/run/mixed-float.c
+  invalid: tests/sema/decimal-mix.c
 - paragraph: 6.5.10p2
   summary: Comparable operands for equality
   diagnostic: invalid record operands
@@ -169,6 +178,9 @@
   invalid: tests/sema/operators.c
 - paragraph: 6.5.10p3
   summary: Decimal floating operand restrictions on equality
+  diagnostic: "mixed decimal and binary floating operands for !="
+  valid: tests/run/mixed-float.c
+  invalid: tests/sema/decimal-mix.c
 - paragraph: 6.5.11p2
   summary: Integer operands for bitwise AND
   diagnostic: invalid operands for floating-point operation
@@ -206,6 +218,9 @@
   invalid: tests/sema/operators.c
 - paragraph: 6.5.16p4
   summary: Decimal floating operand restrictions on conditional alternatives
+  diagnostic: "mixed decimal and binary floating operands for ?:"
+  valid: tests/run/mixed-float.c
+  invalid: tests/sema/decimal-mix.c
 - paragraph: 6.5.17.1p2
   summary: Assignable left operand
   diagnostic: modifiable lvalue
@@ -228,6 +243,9 @@
   invalid: tests/sema/operators.c
 - paragraph: 6.5.17.3p3
   summary: Decimal floating operand restrictions on compound assignments
+  diagnostic: "mixed decimal and binary floating operands for +="
+  valid: tests/run/mixed-float.c
+  invalid: tests/sema/decimal-mix.c
 - paragraph: 6.6p3
   summary: Excluded operators in evaluated constant expressions
   diagnostic: expected an integer constant expression

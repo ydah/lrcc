@@ -155,6 +155,11 @@ static Type *specifier_type(Function *f, Node *specs) {
                 error_at(f->p, s->tok, "typeof applied to a bit-field");
             return is(s, "typeof") ? t : unqualified(t);
         }
+        if (is(s, "_Decimal32") || is(s, "_Decimal64") || is(s, "_Decimal128")) {
+            // Preserve the operand category after the unsupported-type diagnostic.
+            unsupported(f->p, s);
+            return derived(f, NULL, DECIMAL_T, is(s, "_Decimal32") ? 4 : is(s, "_Decimal64") ? 8 : 16);
+        }
         if (is(s, "void")) return &void_type;
         if (is(s, "float")) return &float_type;
         if (is(s, "double")) return has(specs, "long") ? &long_double_type : &double_type;
@@ -499,7 +504,15 @@ static Type *promote(Type *t, Node *operand) {
     return t->size < 4 ? &int_type : t;
 }
 
-static Type *common(Type *x, Type *y) {
+static bool one_of(const char *op, const char *list);
+
+static Type *common(Parser *p, Node *n, Type *x, Type *y) {
+    if (x->kind == DECIMAL_T || y->kind == DECIMAL_T) {
+        Type *other = x->kind == DECIMAL_T ? y : x;
+        if (other->kind == FLOAT_T && one_of(n->kind, "* / + - < > <= >= == != ?: *= /= += -="))
+            error_at(p, n->tok, "mixed decimal and binary floating operands for %s", n->kind);
+        return x->kind == DECIMAL_T ? x : y;
+    }
     if (x->kind == PTR_T || y->kind == PTR_T) return x->kind == PTR_T ? x : y;
     if (extended(x) || extended(y)) return &long_double_type;
     if (x->kind == FLOAT_T || y->kind == FLOAT_T)
@@ -1117,7 +1130,7 @@ static Type *expr(Function *f, Node *n) {
         Type *x = value(f, b);
         Type *y = value(f, b->next);
         check_record(p, n, x, y);
-        s->type = x->kind == RECORD_T ? x : common(promote(x, b), promote(y, b->next));
+        s->type = x->kind == RECORD_T ? x : common(p, n, promote(x, b), promote(y, b->next));
     } else if (one_of(n->kind, "= += -= *= /= %= <<= >>= &= ^= |= , + - * / % & | ^ << >> == != < <= > >= && ||")) {
         Type *x = value(f, a);
         Type *y = value(f, b);
@@ -1143,7 +1156,7 @@ static Type *expr(Function *f, Node *n) {
             one_of(n->kind, "% %= & &= | |= ^ ^= << <<= >> >>="))
             error_at(p, n->tok, "invalid operands for floating-point operation");
         s->op_type = one_of(n->kind, "<< >> <<= >>=") ? promote(x, a) :
-                     common(promote(x, a), promote(y, b));
+                     common(p, n, promote(x, a), promote(y, b));
         if (one_of(n->kind, "= += -= *= /= %= <<= >>= &= ^= |=")) {
             modifiable(p, a);
             s->type = x;

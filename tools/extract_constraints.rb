@@ -26,3 +26,17 @@ unless ids == inventory
   abort "Check paragraph order and duplicates (#{ids.size} extracted, #{inventory.size} recorded)"
 end
 puts "Matched #{ids.size} N3220 constraint paragraphs"
+
+items = []
+section = nil
+File.foreach(ARGV.fetch(0)) do |line|
+  break if line.match?(/^\s*J\.4\s+Locale-specific behavior/) && items.any?
+  if line =~ /^\s*(J\.3\.\d+)\s+[A-Z]/
+    section = $1
+  elsif section && line =~ /^1?\s*\((\d+)\)\s+/
+    items << "#{section}(#{$1})"
+  end
+end
+expected = YAML.safe_load_file("spec/impl-defined.yml").map { |row| row.fetch("item") }
+abort "J.3 inventory differs from N3220: #{(items - expected) + (expected - items)}" unless items == expected
+puts "Matched #{items.size} N3220 J.3 items"

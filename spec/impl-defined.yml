@@ -259,7 +259,7 @@
   summary: Byte order macros
   owner: target
 - item: 'J.3.13(17)'
-  summary: NULL
+  summary: "NULL"
   owner: compiler
 - item: 'J.3.13(18)'
   summary: Final line of a text stream

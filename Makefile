@@ -52,7 +52,7 @@ test: all
 
 .PHONY: conformance c23
 conformance: all
-	ruby tools/conformance.rb $(BUILD)/lrcc
+	ruby tools/conformance.rb --strict $(BUILD)/lrcc
 
 c23: all
 	ruby tools/c23.rb $(BUILD)/lrcc

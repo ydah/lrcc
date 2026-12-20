@@ -23,6 +23,9 @@ jobs:
           make CC=gcc-14 bootstrap
           make differential
           make conformance c23 sqlite
+          /usr/bin/time -f 'SQLite -O0 %e s, max RSS %M KiB' build/lrcc -std=gnu23 -O0 -c \
+            -DNDEBUG -DSQLITE_THREADSAFE=0 -DSQLITE_OMIT_LOAD_EXTENSION \
+            tests/external/sqlite-amalgamation-*/sqlite3.c -o build/sqlite-bench.o
           make dist
           mkdir -p build/dist-test
           tar -xzf build/lrcc.tar.gz -C build/dist-test

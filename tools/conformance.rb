@@ -6,6 +6,19 @@ abort "usage: ruby tools/conformance.rb [--strict] [compiler]" if ARGV.size > 1
 cc = ARGV.fetch(0, "build/lrcc")
 features = YAML.safe_load_file("spec/features.yml")
 constraints = YAML.safe_load_file("spec/constraints.yml")
+choices = YAML.safe_load_file("spec/impl-defined.yml")
+sections = [2, 12, 2, 14, 4, 13, 2, 2, 7, 1, 11, 55, 6]
+items = sections.each_with_index.flat_map do |count, index|
+  (1..count).map { |n| "J.3.#{index + 2}(#{n})" }
+end
+documented = File.read("docs/impl-defined.md").scan(/^- (J\.3\.\d+\(\d+\)) \S/).flatten
+abort "Incomplete or out-of-order J.3 documentation" unless documented == items
+abort "Incomplete or out-of-order J.3 inventory" unless choices.map { |row| row.fetch("item") } == items
+choices.each do |row|
+  abort "Invalid J.3 item: #{row}" if row.fetch("summary").to_s.empty? ||
+    !%w[compiler target runtime unsupported].include?(row.fetch("owner"))
+end
+puts "N3220 J.3 documentation: #{items.size} items (#{choices.count { |r| r["owner"] == "unsupported" }} marked unsupported)"
 problems = []
 features.each do |f|
   next if f.fetch("status") == "pending"

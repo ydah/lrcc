@@ -460,6 +460,7 @@ static Type *promote(Type *t, Node *operand) {
 }
 
 static Type *common(Type *x, Type *y) {
+    if (x->kind == PTR_T || y->kind == PTR_T) return x->kind == PTR_T ? x : y;
     if (x->kind == FLOAT_T || y->kind == FLOAT_T)
         return x == &double_type || y == &double_type ? &double_type : &float_type;
     if (x->bits || y->bits) {
@@ -592,7 +593,7 @@ static Type *record(Function *f, Node *n) {
             Type *t = anonymous ? base : declarator(f, decl, base, &id);
             int align = alignment(f, spec, t, !width);
             if (width) {
-                if ((t->kind != INT_T && t->kind != BOOL_T) || t->size > 8) {
+                if ((t->kind != INT_T && t->kind != BOOL_T) || t->nonatomic || t->size > 8) {
                     error_at(f->p, d->tok, "invalid bit-field type");
                     continue;
                 }
@@ -731,6 +732,12 @@ static Type *value(Function *f, Node *n) {
     if (t->kind == OPAQUE_T)
         error_at(f->p, n->tok, "unsupported non-scalar value");
     return unqualified(t);
+}
+
+static void scalar_condition(Function *f, Node *n) {
+    Type *t = value(f, n);
+    if (t->kind == RECORD_T || t->kind == VOID_T)
+        error_at(f->p, n->tok, "expected a scalar condition");
 }
 
 static void check_va_list(Function *f, Node *n) {
@@ -1062,9 +1069,7 @@ static Type *expr(Function *f, Node *n) {
         if (t->kind == FLOAT_T && is(n, "~")) error_at(p, n->tok, "invalid operand for ~");
         if (!is(n, "!")) s->type = promote(t, a);
     } else if (is(n, "?:")) {
-        Type *condition = value(f, a);
-        if (condition->kind == RECORD_T || condition->kind == VOID_T)
-            error_at(p, a->tok, "expected a scalar condition");
+        scalar_condition(f, a);
         Type *x = value(f, b);
         Type *y = value(f, b->next);
         check_record(p, n, x, y);
@@ -1400,12 +1405,6 @@ static Label *label(Function *f, Label **list, Token *tok) {
 static void check_jump(Parser *p, Token *tok, VMScope *from, VMScope *to) {
     while (from && from != to) from = from->parent;
     if (from != to) error_at(p, tok, "jump into scope of variably modified type");
-}
-
-static void scalar_condition(Function *f, Node *n) {
-    Type *t = value(f, n);
-    if (t->kind == RECORD_T || t->kind == VOID_T)
-        error_at(f->p, n->tok, "expected a scalar condition");
 }
 
 static void check(Function *f, Node *n, bool loop) {

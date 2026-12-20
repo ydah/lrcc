@@ -343,10 +343,7 @@ static int expr(Function *f, Node *n) {
         Type *calc = sem(n)->op_type;
         bool shift = !strcmp(op, "<<") || !strcmp(op, ">>");
         int rhs = converted(f, b, shift || t->kind == PTR_T ? &long_type : calc);
-        if (t->kind == PTR_T) {
-            calc = t;
-            rhs = scale(f, rhs, t->base);
-        }
+        if (t->kind == PTR_T) rhs = scale(f, rhs, t->base);
         return atomic_update(f, op, t, calc, addr, rhs, false);
     }
     int x = assign ? (t->bits > 64 ? addr : load(f, t, addr, sem(a)->field)) : expr(f, a);
@@ -369,7 +366,6 @@ static int expr(Function *f, Node *n) {
         if (yp) x = scale(f, x, ty->base);
     }
     Type *calc = sem(n)->op_type;
-    if ((xp || yp) && calc->bits > 64) calc = &long_type;
     bool shift = !strcmp(op, "<<") || !strcmp(op, ">>");
     if (shift && ty->bits > 64) y = convert(f, y, ty, &long_type);
     if (calc->kind == FLOAT_T || calc->bits) {

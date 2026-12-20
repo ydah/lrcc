@@ -23,5 +23,7 @@ int main(void) {
     if (k != 42) return 7;
     p -= count;
     if (p != a + 1) return 8;
+    a[1][2] = k;
+    if ((a + count)[0][2] != 42 || (*(count + a))[2] != 42) return 9;
     return 42;
 }

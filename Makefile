@@ -64,9 +64,12 @@ corpus: all
 bootstrap: all
 	ruby tools/compare_stages.rb $(BUILD)
 
-.PHONY: projects
+.PHONY: projects sqlite
 projects: all
 	ruby tools/projects.rb $(BUILD)
+
+sqlite: all
+	ruby tools/projects.rb $(BUILD) sqlite
 
 .PHONY: differential
 differential: all

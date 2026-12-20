@@ -1,4 +1,6 @@
 require "fileutils"
+require "digest"
+require "open3"
 require "yaml"
 require_relative "darwin"
 
@@ -6,20 +8,33 @@ build = ARGV.fetch(0, "build")
 cc = "#{build}/lrcc"
 darwin = RUBY_PLATFORM.include?("darwin")
 projects = YAML.safe_load_file("spec/projects.yml")
+projects = {ARGV[1] => projects.fetch(ARGV[1])} if ARGV[1]
 projects.each do |name, project|
-  next if project.fetch("coverage") == "pending"
-  root = "tests/external/#{name}"
-  unless Dir.exist?(root)
+  archive = project["archive"]
+  root = "tests/external/#{archive ? File.basename(archive, ".zip") : name}"
+  if archive
+    unless %w[sqlite3.c shell.c sqlite3.h sqlite3ext.h].all? { |file| File.file?("#{root}/#{file}") }
+      zip = "#{build}/#{File.basename(archive)}"
+      system("curl", "-fsSL", archive, "-o", zip, exception: true)
+      abort "Invalid checksum for #{zip}" unless Digest::SHA256.file(zip).hexdigest == project.fetch("sha256")
+      system("unzip", "-qo", zip, "-d", "tests/external", exception: true)
+    end
+  elsif !Dir.exist?(root)
     FileUtils.mkdir_p("tests/external")
     system("git", "clone", "--depth", "1", project.fetch("repository"), root, exception: true)
   end
   dir = "#{build}/projects/#{name}"
   FileUtils.mkdir_p(dir)
   flags = ["-I#{root}", "-DNDEBUG"]
-  if name == "lua"
+  case name
+  when "lua"
     sources = ["#{root}/onelua.c"]
     args = [project.fetch("test")]
-  else
+  when "sqlite"
+    flags += %w[-DSQLITE_THREADSAFE=0 -DSQLITE_OMIT_LOAD_EXTENSION]
+    flags += %w[-U__APPLE__ -D__has_extension(x)=0] if darwin
+    sources = ["#{root}/sqlite3.c", "#{root}/shell.c"]
+  when "zlib"
     flags << "-DHAVE_UNISTD_H"
     sources = Dir["#{root}/*.c"].sort << project.fetch("test")
     args = []
@@ -35,8 +50,16 @@ projects.each do |name, project|
     end
     flags = []
   end
-  exe = "#{dir}/#{name}"
+  flags << "-std=gnu23" if name == "sqlite"
+  flags << "-lm" if name == "sqlite" || name == "lua"
+  exe = "#{dir}/#{name == "sqlite" ? "sqlite3" : name}"
   system(cc, *flags, *sources, "-o", exe, exception: true)
-  system(exe, *args, exception: true)
+  if name == "sqlite"
+    out, status = Open3.capture2(exe, "-batch", "-init", File::NULL, ":memory:",
+                                stdin_data: File.read(project.fetch("test")))
+    abort "SQLite test failed (#{status})\n#{out}" unless status.success? && out == File.read(project.fetch("expected"))
+  else
+    system(exe, *args, exception: true)
+  end
   puts "#{name} smoke test passed"
 end

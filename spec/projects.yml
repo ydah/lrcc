@@ -9,4 +9,9 @@ zlib:
   coverage: smoke
   gnu_extensions: []
 sqlite:
-  coverage: pending
+  archive: https://www.sqlite.org/2025/sqlite-amalgamation-3500400.zip
+  sha256: 1d3049dd0f830a025a53105fc79fd2ab9431aea99e137809d064d8ee8356b032
+  test: tests/projects/sqlite.sql
+  expected: tests/projects/sqlite.txt
+  coverage: smoke
+  gnu_extensions: [file_scope_semicolon]

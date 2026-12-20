@@ -6,6 +6,7 @@ static const struct {
     const char *text;
     int kind;
 } spellings[] = {
+    {"__builtin_va_arg",VA_ARG}, {"__builtin_offsetof",OFFSETOF},
     {"void",VOID}, {"char",CHAR}, {"short",SHORT}, {"int",INT}, {"long",LONG},
     {"float",FLOAT}, {"double",DOUBLE}, {"signed",SIGNED}, {"unsigned",UNSIGNED},
     {"bool",BOOL}, {"_Bool",BOOL}, {"_Complex",COMPLEX}, {"_Decimal32",DECIMAL32},

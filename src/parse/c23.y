@@ -10,6 +10,7 @@ void yyerror(YYLTYPE *, Parser *, const char *);
 %parse-param {Parser *p}
 %lex-param {Parser *p}
 %token NAME TYPE VARIABLE NUMBER STRING_LITERAL CHARACTER
+%token VA_ARG OFFSETOF
 %token ATTR_OPEN ATTR_NAME ATTR_ARGS ENUM_COLON ATOMIC_TS
 %token PTR ELLIPSIS COLONCOLON INC DEC SHL SHR LE GE EQ NE AND OR ASSIGN_OP
 %token VOID CHAR SHORT INT LONG FLOAT DOUBLE SIGNED UNSIGNED BOOL COMPLEX
@@ -237,7 +238,9 @@ for_init: declaration | for_expr ';' ;
 for_expr: %empty { $$ = LEAF("empty",@0); } | expression ;
 
 primary
-    : var
+    : VA_ARG '(' assignment ',' type_name ')' { $$ = N("va_arg",@1,$3,$5); }
+    | OFFSETOF '(' type_name ',' id opt(many(designator)) ')' { $$ = N("offsetof",@1,$3,$5,$6); }
+    | var
     | NUMBER { $$ = LEAF("number",@1); }
     | CHARACTER { $$ = LEAF("char",@1); }
     | strings

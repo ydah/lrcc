@@ -77,6 +77,22 @@ static void call(Function *f, Inst *i) {
     if (i->type->kind == FLOAT_T) fputs("\tmovq %xmm0, %rax\n", out);
 }
 
+enum { GP_BYTES = 6 * 8, SAVE_BYTES = GP_BYTES + 8 * 16 };
+
+static int frame_size(Function *f) {
+    return ((f->slots * 8 + 15) & ~15) + (f->variadic ? SAVE_BYTES : 0);
+}
+
+static void va_fetch(FILE *out, Type *type) {
+    bool vector = type->kind == FLOAT_T;
+    int field = vector ? 4 : 0;
+    fprintf(out, "\tmovl %d(%%rax), %%ecx\n\tcmpl $%d, %%ecx\n\tjae 1f\n",
+            field, vector ? SAVE_BYTES : GP_BYTES);
+    fprintf(out, "\taddl $%d, %d(%%rax)\n\taddq 16(%%rax), %%rcx\n", vector ? 16 : 8, field);
+    fputs("\tjmp 2f\n1:\n\tmovq 8(%rax), %rcx\n\taddq $8, 8(%rax)\n"
+          "2:\n\tmovq (%rcx), %rax\n", out);
+}
+
 static void instruction(Function *f, Inst *i, Arguments *params) {
     FILE *out = f->p->out;
     const char *op = i->op;
@@ -102,6 +118,16 @@ static void instruction(Function *f, Inst *i, Arguments *params) {
         if (k < 0) fprintf(out, "\tmovq %d(%%rbp), %%rax\n", (1 - k) * 8);
         else if (i->type->kind == FLOAT_T) fprintf(out, "\tmovq %%xmm%d, %%rax\n", k);
         else fprintf(out, "\tmovq %s, %%rax\n", arg_regs[k]);
+    } else if (!strcmp(op, "va_start")) {
+        fprintf(out, "\tmovl $%d, (%%rax)\n\tmovl $%d, 4(%%rax)\n",
+                params->gp * 8, GP_BYTES + params->vec * 16);
+        fprintf(out, "\tleaq %d(%%rbp), %%rcx\n\tmovq %%rcx, 8(%%rax)\n", 16 + params->stack * 8);
+        fprintf(out, "\tleaq -%d(%%rbp), %%rcx\n\tmovq %%rcx, 16(%%rax)\n", frame_size(f));
+    } else if (!strcmp(op, "va_arg")) {
+        va_fetch(out, i->type);
+    } else if (!strcmp(op, "va_copy")) {
+        for (int off = 0; off < 24; off += 8)
+            fprintf(out, "\tmovq %d(%%rcx), %%rdx\n\tmovq %%rdx, %d(%%rax)\n", off, off);
     } else if (!strcmp(op, "call")) {
         call(f, i);
     } else if (!strcmp(op, "alloca")) {
@@ -173,7 +199,14 @@ void emit_x86(Function *f) {
     if (!f->p->darwin) fprintf(out, "\t.type %s, @function\n", f->name);
     fprintf(out, "%s%s:\n", prefix, f->name);
     fputs("\tpushq %rbp\n\tmovq %rsp, %rbp\n", out);
-    fprintf(out, "\tsubq $%d, %%rsp\n", (f->slots * 8 + 15) & ~15);
+    int frame = frame_size(f);
+    fprintf(out, "\tsubq $%d, %%rsp\n", frame);
+    if (f->variadic) {
+        for (int k = 0; k < 6; k++)
+            fprintf(out, "\tmovq %s, %d(%%rbp)\n", arg_regs[k], k * 8 - frame);
+        for (int k = 0; k < 8; k++)
+            fprintf(out, "\tmovaps %%xmm%d, %d(%%rbp)\n", k, GP_BYTES + k * 16 - frame);
+    }
     Arguments params = {0};
     for (Inst *i = f->first; i; i = i->next) instruction(f, i, &params);
     if (!f->p->darwin) fprintf(out, "\t.size %s, .-%s\n", f->name, f->name);

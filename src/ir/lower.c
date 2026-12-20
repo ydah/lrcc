@@ -127,6 +127,11 @@ static int expr(Function *f, Node *n) {
         i->arg_types = types;
         return i->dest;
     }
+    if (is(n, "va_arg") || is(n, "va_copy") || is(n, "va_start") || is(n, "va_end")) {
+        int ap = expr(f, a);
+        if (is(n, "va_end")) return ap;
+        return emit(f, n->kind, t, ap, is(n, "va_copy") ? expr(f, b) : 0)->dest;
+    }
     if (is(n, "?:") || is(n, "&&") || is(n, "||")) return conditional(f, n);
     if (!b && (!strncmp(n->kind, "post", 4) || !strncmp(n->kind, "pre", 3))) {
         int addr = address(f, a);

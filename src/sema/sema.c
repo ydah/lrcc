@@ -12,6 +12,8 @@ static Type float_type = {.kind = FLOAT_T, .size = 4, .align = 4};
 Type bool_type = {.kind = BOOL_T, .size = 1, .align = 1, .unsig = true};
 static Type void_type = {.kind = VOID_T};
 static Type opaque_type = {.kind = OPAQUE_T};
+static Type va_record = {.kind = RECORD_T, .size = 24, .align = 8};
+static Type va_list_type = {.kind = ARRAY_T, .size = 24, .align = 8, .base = &va_record};
 static Type char_type = {.kind = INT_T, .size = 1, .align = 1};
 static Type *expr(Function *, Node *);
 static Type *enumeration(Function *, Node *);
@@ -71,7 +73,7 @@ static Type *base_type(Function *f, Node *specs) {
         else if (is(s, "typename")) {
             Object *o = lookup(f, s);
             if (o && o->alias) return o->type;
-            if (!strcmp(s->tok->text, "__builtin_va_list")) return &opaque_type;
+            if (!strcmp(s->tok->text, "__builtin_va_list")) return &va_list_type;
             unsupported(f->p, s);
         } else if (!is(s, "int") && !is(s, "signed") && !is(s, "unsigned") &&
                    !is(s, "const") && !is(s, "volatile") && !is(s, "restrict") &&
@@ -347,6 +349,31 @@ static Type *value(Function *f, Node *n) {
     return t;
 }
 
+static void check_va_list(Function *f, Node *n) {
+    Type *t = value(f, n);
+    if (t->kind != PTR_T || t->base != &va_record)
+        error_at(f->p, n->tok, "expected va_list");
+}
+
+static bool va_builtin(Function *f, Node *n) {
+    Node *callee = n->child;
+    if (!is(callee, "id")) return false;
+    const char *name = callee->tok->text;
+    if (strcmp(name, "__builtin_va_start") && strcmp(name, "__builtin_va_end") &&
+        strcmp(name, "__builtin_va_copy")) return false;
+    n->kind = name + strlen("__builtin_");
+    Node *args = n->child = callee->next->child;
+    if (!args || (is(n, "va_copy") ? !args->next || args->next->next : args->next != NULL)) {
+        error_at(f->p, n->tok, "wrong number of arguments to %s", name);
+        return true;
+    }
+    check_va_list(f, args);
+    if (is(n, "va_copy")) check_va_list(f, args->next);
+    if (is(n, "va_start") && !f->variadic)
+        error_at(f->p, n->tok, "va_start requires a variadic function");
+    return true;
+}
+
 static void modifiable(Parser *p, Node *n) {
     if (!sem(n)->lvalue || type(n)->kind == ARRAY_T || (sem(n)->obj && sem(n)->obj->readonly))
         error_at(p, n->tok, "expected a modifiable lvalue");
@@ -459,6 +486,14 @@ static Type *expr(Function *f, Node *n) {
             s->lvalue = s->type->kind != FUNC_T && !s->obj->enumerator;
             s->value = s->obj->value;
         }
+    } else if (is(n, "va_arg")) {
+        check_va_list(f, a);
+        s->type = expr(f, b);
+        if (!((s->type->kind == INT_T && s->type->size >= 4) ||
+              s->type == &double_type || s->type->kind == PTR_T))
+            error_at(p, n->tok, "unsupported va_arg type");
+    } else if (is(n, "call") && va_builtin(f, n)) {
+        s->type = &void_type;
     } else if (is(n, "call")) {
         Type *t = expr(f, a);
         if (t->kind == FUNC_T && is(a, "id")) {
@@ -797,6 +832,7 @@ void compile_external(Parser *p, Node *n) {
     if (!fn || fn->type->kind != FUNC_T) { unsupported(p, decl); return; }
     unit->globals = f.objects;
     f.result = fn->type->base;
+    f.variadic = fn->type->variadic;
     f.params = fn->type->params;
     f.name = fn->name;
     f.local = fn->local;

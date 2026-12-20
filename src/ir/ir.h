@@ -83,7 +83,7 @@ typedef struct Inst {
 typedef struct {
     Parser *p;
     const char *name;
-    bool local;
+    bool local, variadic;
     Type *result, **params;
     Object *objects;
     Label *named_labels;

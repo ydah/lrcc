@@ -138,6 +138,7 @@ typedef struct {
     Sem *current_switch;
     int slots, depth, labels, next_break, next_continue, sret;
     Inst *first, *last;
+    const char **reg;
 } Function;
 
 extern Type int_type, long_type, bool_type, double_type;

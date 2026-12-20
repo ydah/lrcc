@@ -8,6 +8,7 @@ typedef struct {
 } Arguments;
 
 extern const char *arg_regs[];
+void allocate_registers(Function *);
 void emit_param(Function *, Inst *, Arguments *);
 void emit_call(Function *, Inst *);
 void return_record(Function *);

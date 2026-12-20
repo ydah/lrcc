@@ -16,6 +16,18 @@ static void normalize(FILE *out, Type *t) {
     else if (t->size == 4) fputs(t->unsig ? "\tmovl %eax, %eax\n" : "\tcltq\n", out);
 }
 
+static const char *condition_code(Inst *i, bool invert) {
+    const char *op = i->op;
+    bool u = i->type->unsig;
+    if (!strcmp(op, "==")) return invert ? "ne" : "e";
+    if (!strcmp(op, "!=")) return invert ? "e" : "ne";
+    if (!strcmp(op, ">")) return invert ? (u ? "be" : "le") : (u ? "a" : "g");
+    if (!strcmp(op, ">=")) return invert ? (u ? "b" : "l") : (u ? "ae" : "ge");
+    if (!strcmp(op, "<")) return invert ? (u ? "ae" : "ge") : (u ? "b" : "l");
+    if (!strcmp(op, "<=")) return invert ? (u ? "a" : "g") : (u ? "be" : "le");
+    return NULL;
+}
+
 static void binary(FILE *out, Inst *i) {
     Type *t = i->type;
     bool u = t->unsig;
@@ -37,13 +49,7 @@ static void binary(FILE *out, Inst *i) {
         if (u && t->size == 4) fputs("\tmovl %eax, %eax\n", out);
         fprintf(out, "\t%sq %%cl, %%rax\n", *op == '<' ? "shl" : u ? "shr" : "sar");
     } else {
-        const char *cc = NULL;
-        if (!strcmp(op, "==")) cc = "e";
-        if (!strcmp(op, "!=")) cc = "ne";
-        if (!strcmp(op, ">")) cc = u ? "a" : "g";
-        if (!strcmp(op, ">=")) cc = u ? "ae" : "ge";
-        if (!strcmp(op, "<")) cc = u ? "b" : "l";
-        if (!strcmp(op, "<=")) cc = u ? "be" : "le";
+        const char *cc = condition_code(i, false);
         assert(cc);
         fputs(t->size == 4 ? "\tcmpl %ecx, %eax\n" : "\tcmpq %rcx, %rax\n", out);
         fprintf(out, "\tset%s %%al\n\tmovzbl %%al, %%eax\n", cc);
@@ -178,6 +184,12 @@ static void bitfield(FILE *out, Inst *i) {
             shift - (i->b ? 0 : m->shift), m->type->unsig ? "shr" : "sar", shift);
 }
 
+static void read_operand(Function *f, int slot, const char *dst) {
+    const char *reg = f->reg ? f->reg[slot] : NULL;
+    if (!reg) fprintf(f->p->out, "\tmovq -%d(%%rbp), %s\n", slot * 8, dst);
+    else if (strcmp(reg, dst)) fprintf(f->p->out, "\tmovq %s, %s\n", reg, dst);
+}
+
 static void instruction(Function *f, Inst *i, Arguments *params) {
     if (i->location) {
         location(f->p, i->location);
@@ -185,10 +197,13 @@ static void instruction(Function *f, Inst *i, Arguments *params) {
     }
     FILE *out = f->p->out;
     const char *op = i->op;
-    if (i->a) fprintf(out, "\tmovq -%d(%%rbp), %%rax\n", i->a * 8);
-    if (i->b) fprintf(out, "\tmovq -%d(%%rbp), %%rcx\n", i->b * 8);
+    if (i->a) read_operand(f, i->a, "%rax");
+    if (i->b) read_operand(f, i->b, "%rcx");
     if (!strcmp(op, "const")) {
-        fprintf(out, "\tmovabsq $%" PRId64 ", %%rax\n", i->imm);
+        if (f->reg && !i->imm) fputs("\txorl %eax, %eax\n", out);
+        else if (f->reg && (uint64_t)i->imm <= UINT32_MAX)
+            fprintf(out, "\tmovl $%" PRId64 ", %%eax\n", i->imm);
+        else fprintf(out, "\tmovabsq $%" PRId64 ", %%rax\n", i->imm);
     } else if (!strcmp(op, "incoming")) {
         fprintf(out, "\tmovq %%rax, -%d(%%rbp)\n", (int)i->imm * 8);
         return;
@@ -290,7 +305,9 @@ static void instruction(Function *f, Inst *i, Arguments *params) {
         fputs("\tsete %al\n\tmovzbl %al, %eax\n", out);
     } else binary(out, i);
     if (strcmp(op, "store")) normalize(out, i->type);
-    fprintf(out, "\tmovq %%rax, -%d(%%rbp)\n", i->dest * 8);
+    const char *reg = f->reg ? f->reg[i->dest] : NULL;
+    if (!reg) fprintf(out, "\tmovq %%rax, -%d(%%rbp)\n", i->dest * 8);
+    else if (strcmp(reg, "%rax")) fprintf(out, "\tmovq %%rax, %s\n", reg);
 }
 
 void emit_object(Parser *p, Object *o) {
@@ -350,6 +367,16 @@ void emit_x86(Function *f) {
     }
     if (f->sret) fprintf(out, "\tmovq %%rdi, -%d(%%rbp)\n", 8 * f->sret);
     Arguments params = {.gp = f->sret != 0};
-    for (Inst *i = f->first; i; i = i->next) instruction(f, i, &params);
+    if (f->p->optimize) allocate_registers(f);
+    for (Inst *i = f->first; i; i = i->next) {
+        const char *reg = f->reg ? f->reg[i->dest] : NULL;
+        if (reg && !strcmp(reg, "%rax") && *i->next->op == 'j' && condition_code(i, false)) {
+            read_operand(f, i->a, "%rax");
+            read_operand(f, i->b, "%rcx");
+            fputs(i->type->size == 4 ? "\tcmpl %ecx, %eax\n" : "\tcmpq %rcx, %rax\n", out);
+            fprintf(out, "\tj%s L.%s.%d\n", condition_code(i, !strcmp(i->next->op, "jz")), f->name, (int)i->next->imm);
+            i = i->next;
+        } else instruction(f, i, &params);
+    }
     if (!f->p->darwin) fprintf(out, "\t.size %s, .-%s\n", f->name, f->name);
 }

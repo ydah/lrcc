@@ -41,3 +41,15 @@ escaped = ir("-O1", "void change(int *); int f(void){ int x = 1; change(&x); ret
 abort escaped unless escaped.include?("load") && escaped.include?("store")
 jump = ir("-O1", "int setjmp(void); int f(void){ int x = 1; setjmp(); return x; }")
 abort jump unless jump.include?("load")
+
+def asm(level, src)
+  out, err, status = Open3.capture3(ARGV.fetch(0), level, "-S", "-", "-o", "-", stdin_data: src)
+  abort err unless status.success?
+  out
+end
+
+calc = "int f(int x, int y) { if (x < y) return (x + 2) * (y - 1); return 0; }"
+before = asm("-O0", calc)
+after = asm("-O1", calc)
+abort after unless after.match?(/%r1[01]/) && after.scan(/\(%rbp\)/).size < before.scan(/\(%rbp\)/).size
+abort after if after.match?(/movabsq|setl|movq %rax, %rax/)

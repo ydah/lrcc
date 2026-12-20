@@ -23,7 +23,9 @@ Dir.mktmpdir do |dir|
     abort "missing assembly" unless File.read("input file.s").include?("main")
     elf = run.call("--target=x86_64-linux-gnu", "-S", "-o", "-", source)
     abort "missing Linux assembly" unless elf.include?(".note.GNU-stack")
-    run.call("-c", source)
+    debug = run.call("-g", "-S", "-o", "-", source)
+    abort "missing debug locations" unless debug.include?('.file 1 "input file.c"') && debug.include?(".loc 1 1 ")
+    run.call("-g", "-c", source)
     run.call("input file.o", "-o", "program")
     _, err, status = Open3.capture3("./program")
     abort "expected 42: #{err}" unless status.exitstatus == 42

@@ -48,6 +48,7 @@ typedef struct Object {
 typedef struct {
     Object *globals, *private_data;
     int literal_count;
+    struct SourceFile *files;
 } Unit;
 
 typedef struct Init {
@@ -80,6 +81,7 @@ static inline Type *type(Node *n) { return sem(n)->type; }
 
 typedef struct Inst {
     const char *op, *name;
+    Token *location;
     Type *type;
     int dest, a, b, result_slot;
     int64_t imm;

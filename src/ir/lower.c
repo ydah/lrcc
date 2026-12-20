@@ -203,6 +203,8 @@ static int expr(Function *f, Node *n) {
 
 static void stmt(Function *f, Node *n) {
     Node *a = n->child, *b = a ? a->next : NULL;
+    if (f->p->debug && !f->p->dump_ir && n->tok && n->tok->line > 0 && !is(n, "block"))
+        emit(f, "loc", NULL, 0, 0)->location = n->tok;
     if (is(n, "block")) {
         for (; a; a = a->next) stmt(f, a);
     } else if (is(n, "decl")) {

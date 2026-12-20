@@ -66,7 +66,38 @@ static void va_fetch(FILE *out, Type *type) {
           "2:\n\tmovq (%rcx), %rax\n", out);
 }
 
+typedef struct SourceFile {
+    const char *name;
+    int number;
+    struct SourceFile *next;
+} SourceFile;
+
+static void location(Parser *p, Token *tok) {
+    Unit *unit = p->sema;
+    const char *path = tok->file ? tok->file : p->path;
+    SourceFile *file = unit->files;
+    while (file && strcmp(file->name, path)) file = file->next;
+    if (!file) {
+        file = alloc_mem(&p->unit, sizeof *file);
+        file->name = path;
+        file->next = unit->files;
+        file->number = file->next ? file->next->number + 1 : 1;
+        unit->files = file;
+        fprintf(p->out, "\t.file %d \"", file->number);
+        for (const unsigned char *c = (const unsigned char *)path; *c; c++) {
+            if (*c == '"' || *c == '\\' || *c < 32) fprintf(p->out, "\\%03o", (unsigned)*c);
+            else fputc(*c, p->out);
+        }
+        fputs("\"\n", p->out);
+    }
+    fprintf(p->out, "\t.loc %d %d %d\n", file->number, tok->line, tok->column);
+}
+
 static void instruction(Function *f, Inst *i, Arguments *params) {
+    if (i->location) {
+        location(f->p, i->location);
+        return;
+    }
     FILE *out = f->p->out;
     const char *op = i->op;
     if (i->a) fprintf(out, "\tmovq -%d(%%rbp), %%rax\n", i->a * 8);

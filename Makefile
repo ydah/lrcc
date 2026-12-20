@@ -29,7 +29,11 @@ $(BUILD)/%.o: %.c
 	@mkdir -p $(@D)
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARN) -MMD -MP -c -o $@ $<
 
-$(BUILD)/lrcc: $(OBJ)
+$(BUILD)/include/%.h: include/%.h
+	@mkdir -p $(@D)
+	cp $< $@
+
+$(BUILD)/lrcc: $(OBJ) | $(patsubst include/%,$(BUILD)/include/%,$(wildcard include/*.h))
 	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $^
 
 -include $(OBJ:.o=.d)

@@ -65,7 +65,7 @@ static const char *headers(const char *exe) {
 #else
     if (realpath(exe, path)) exe = path;
 #endif
-    return join(directory(exe), "../include");
+    return join(directory(exe), "include");
 }
 
 static char *default_output(const char *file, const char *suffix) {

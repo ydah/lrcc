@@ -12,6 +12,6 @@ Dir.mktmpdir do |dir|
   %w[parser.c parser.h parser.output].each do |file|
     FileUtils.cp("build/gen/#{file}", "#{root}/build/gen")
   end
-  system({"COPYFILE_DISABLE" => "1"}, "tar", "-czf", archive, "-C", dir, "lrcc", exception: true)
+  system({"COPYFILE_DISABLE" => "1"}, "tar", "--no-xattrs", "-czf", archive, "-C", dir, "lrcc", exception: true)
 end
 puts archive

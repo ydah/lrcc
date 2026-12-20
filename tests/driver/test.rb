@@ -39,6 +39,9 @@ Dir.mktmpdir do |dir|
     File.link(source, "hardlink")
     run.call("-c", source, "-o", "hardlink", fail: true)
     run.call("-std=c23", "-fsyntax-only", "-x", "cpp-output", source)
+    File.write("extra.c", "int x;;\n")
+    run.call("-std=gnu23", "-fsyntax-only", "extra.c")
+    run.call("-std=gnu23", "-std=c23", "-fsyntax-only", "extra.c", fail: true)
     File.write("value.i", "VALUE\n")
     result = run.call("-E", "-P", "-D", "VALUE=42", "value.i", "-x", "c", "value.i")
     abort "incorrect language override" unless result.split == ["VALUE", "42"]

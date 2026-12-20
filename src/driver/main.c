@@ -185,7 +185,8 @@ int main(int argc, char **argv) {
         else if (!strcmp(arg, "-g")) options.debug = true;
         else if (!strcmp(arg, "-O0") || !strcmp(arg, "-O1")) options.optimize = arg[2] == '1';
         else if (!strcmp(arg, "-Werror")) options.werror = true;
-        else if (!strcmp(arg, "-std=c23")) continue;
+        else if (!strcmp(arg, "-std=c23")) options.gnu = false;
+        else if (!strcmp(arg, "-std=gnu23")) options.gnu = true;
         else if (!strcmp(arg, "--target=x86_64-linux-gnu")) options.darwin = false;
         else if (!strncmp(arg, "-o", 2)) out = arg[2] ? arg + 2 : operand(argc, argv, &i);
         else if (!strcmp(arg, "-x")) {

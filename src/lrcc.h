@@ -28,7 +28,7 @@ struct Node {
 
 typedef struct Parser {
     FILE *out;
-    bool darwin, dump_ir, dump_ast, trace_ctx, optimize, syntax_only, verify, debug;
+    bool darwin, gnu, dump_ir, dump_ast, trace_ctx, optimize, syntax_only, verify, debug;
     bool cpp_output, freestanding, nostdinc, preprocess_only, no_markers, werror;
     int nopts;
     char **opts;

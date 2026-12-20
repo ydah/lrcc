@@ -45,6 +45,10 @@ unit: external_declaration | unit external_declaration ;
 external_declaration
     : function_head compound { pop(p); external(p,N("function",@1,$1,$2)); $$ = NULL; }
     | declaration { external(p,$1); $$ = NULL; }
+    | ';' {
+        if (!p->gnu) error_at(p,@1,"extra semicolon outside of a function");
+        external(p,NULL); $$ = NULL;
+    }
     | error ';' { external(p,NULL); $$ = NULL; }
     | error '}' { external(p,NULL); $$ = NULL; }
     ;

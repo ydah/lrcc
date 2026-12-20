@@ -5,7 +5,8 @@ constraints = YAML.safe_load_file("spec/constraints.yml")
 problems = []
 features.each do |f|
   next if f.fetch("status") == "pending"
-  problems << f["feature"] unless File.file?(f.fetch("test"))
+  paths = [f.fetch("test"), *f["additional_tests"]]
+  problems << f["feature"] unless paths.all? { |path| File.file?(path) }
 end
 constraints.each do |row|
   bad = row.fetch("invalid")

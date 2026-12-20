@@ -86,7 +86,7 @@
   area: Syntax, bundled headers, backend
   phase: P5
   status: partial
-  test: tests/parse/c23/declarations.c
+  test: tests/run/variadic.c
 - feature: "Compound literals with storage-class specifiers"
   area: Syntax (P2), semantics
   phase: P7
@@ -152,7 +152,9 @@
 - feature: "stdbit.h, stdckdint.h"
   area: Bundled headers, builtins
   phase: P7
-  status: pending
+  status: partial
+  test: tests/run/stdbit.c
+  additional_tests: [tests/run/checked.c]
 - feature: "`unreachable()` and `nullptr_t` in stddef.h"
   area: Bundled headers
   phase: P4

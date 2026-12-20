@@ -1,23 +1,21 @@
-#define _POSIX_C_SOURCE 200809L
 #include "src/lrcc.h"
 #include <stdarg.h>
-#include <stdlib.h>
 #include <string.h>
 
 typedef struct Diagnostic {
     struct Diagnostic *next;
     int line;
-    const char *level;
+    const char *file, *level;
     char message[];
 } Diagnostic;
 
 static void report(Parser *p, Token *t, bool error, const char *fmt, va_list args) {
     if (error) ++p->errors;
     const char *level = error ? "error" : "warning";
+    const char *file = t && t->file ? t->file : p->path;
     int line = t ? t->line : 1;
     if (!p->verify) {
-        fprintf(stderr, "%s:%d:%d: %s: ", t && t->file ? t->file : p->path,
-                line, t ? t->column : 1, level);
+        fprintf(stderr, "%s:%d:%d: %s: ", file, line, t ? t->column : 1, level);
         vfprintf(stderr, fmt, args);
         fputc('\n', stderr);
         return;
@@ -28,6 +26,7 @@ static void report(Parser *p, Token *t, bool error, const char *fmt, va_list arg
     va_end(copy);
     if (len < 0) len = 0;
     Diagnostic *d = alloc_mem(&p->unit, sizeof *d + len + 1);
+    d->file = file;
     d->line = line;
     d->level = level;
     vsnprintf(d->message, len + 1, fmt, args);
@@ -49,20 +48,26 @@ void warning_at(Parser *p, Token *t, const char *fmt, ...) {
     va_end(args);
 }
 
+typedef struct VerifyComment {
+    struct VerifyComment *next;
+    int line;
+    char text[];
+} VerifyComment;
+
+void record_comment(Parser *p, int line, const char *text, size_t len) {
+    VerifyComment *c = alloc_mem(&p->unit, sizeof *c + len + 1);
+    c->line = line;
+    memcpy(c->text, text, len);
+    c->next = p->verify_comments;
+    p->verify_comments = c;
+}
+
 bool verify_diagnostics(Parser *p) {
-    FILE *file = fopen(p->path, "r");
-    if (!file) {
-        perror(p->path);
-        return false;
-    }
-    char *line = NULL;
-    size_t size = 0;
-    int number = 0;
     bool ok = true, none = false, any = false;
-    while (getline(&line, &size, file) >= 0) {
-        ++number;
-        char *at = strstr(line, "//");
-        while (at && (at = strstr(at, "expected-"))) {
+    for (VerifyComment *c = p->verify_comments; c; c = c->next) {
+        int number = c->line;
+        char *at = c->text;
+        while ((at = strstr(at, "expected-"))) {
             at += 9;
             if (!strncmp(at, "no-diagnostics", 14)) {
                 none = true;
@@ -78,7 +83,8 @@ bool verify_diagnostics(Parser *p) {
             any = true;
             *start = *end = 0;
             Diagnostic **d = &p->diagnostics;
-            while (*d && ((*d)->line != number || strcmp((*d)->level, at) ||
+            while (*d && ((*d)->line != number || strcmp((*d)->file, p->path) ||
+                          strcmp((*d)->level, at) ||
                           !strstr((*d)->message, start + 3))) d = &(*d)->next;
             if (*d) *d = (*d)->next;
             else {
@@ -88,15 +94,12 @@ bool verify_diagnostics(Parser *p) {
             at = end + 2;
         }
     }
-    if (ferror(file)) ok = false;
-    free(line);
-    fclose(file);
     if (none == any) {
         fprintf(stderr, "%s: missing or conflicting expectations\n", p->path);
         ok = false;
     }
     for (Diagnostic *d = p->diagnostics; d; d = d->next) {
-        fprintf(stderr, "%s:%d: unexpected %s: %s\n", p->path, d->line, d->level, d->message);
+        fprintf(stderr, "%s:%d: unexpected %s: %s\n", d->file, d->line, d->level, d->message);
         ok = false;
     }
     return ok;

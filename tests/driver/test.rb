@@ -39,6 +39,15 @@ Dir.mktmpdir do |dir|
     run.call("-S", "-o", source, source, fail: true)
     abort "overwrote source" unless File.read(source) == text
     run.call("-c", source, "helper.c", "-o", "bad.o", fail: true)
+    %w[x y].each do |path|
+      Dir.mkdir(path)
+      File.write("#{path}/lib.c", "int #{path}(void) { return 1; }\n")
+    end
+    {"-S" => "lib.s", "-c" => "lib.o"}.each do |flag, name|
+      File.write(name, "original")
+      run.call(flag, "x/lib.c", "y/lib.c", fail: true)
+      abort "overwrote #{name}" unless File.read(name) == "original"
+    end
     run.call("-S", "-o", "missing/path", source, fail: true)
     run.call("-S", "missing.c", fail: true)
     run.call("-invalid", source, fail: true)
@@ -47,6 +56,15 @@ Dir.mktmpdir do |dir|
     File.write("broken.c", "int main(void) { return *; }\n")
     run.call("-S", "-o", "input file.s", "broken.c", fail: true)
     abort "overwrote good output" unless File.read("input file.s").include?("main")
+    File.write("included.h", "#error from header\n")
+    File.write("verify.c", %Q{#include "included.h" // expected-error {{from header}}\n})
+    run.call("-verify", "verify.c", fail: true)
+    File.write("verify.c", %Q{#error from source // expected-error {{from source}}\n})
+    run.call("-verify", "verify.c")
+    File.write("verify.c", %q{int f(void) { "// expected-no-diagnostics"; return 1; }})
+    run.call("-verify", "verify.c", fail: true)
+    File.write("verify.c", %q{int f(void) { "// expected-error {{bogus}}"; return 1; } // expected-no-diagnostics})
+    run.call("-verify", "verify.c")
     abort "temporary files left over" unless Dir.glob(".lrcc-*").empty?
   end
 end

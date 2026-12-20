@@ -297,7 +297,9 @@ static Token *process(PP *pp, const char *path, FILE *fp) {
     char *buf = read_input(p, fp, &at, &n);
     if (fp != stdin) fclose(fp);
     if (!buf) return NULL;
+    p->collect_comments = p->verify && !pp->include_depth;
     Token *t = tokenize(p, path, buf);
+    p->collect_comments = false;
     free(buf);
 
     Token head = {0}, *tail = &head;

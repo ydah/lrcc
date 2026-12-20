@@ -157,11 +157,13 @@ Token *tokenize(Parser *p, const char *file, const char *src) {
             ++s;
             continue;
         }
+        while (s >= starts[row + 1]) ++row;
         if (s[0] == '/' && s[1] == '/') {
-            s += strcspn(s, "\n");
+            size_t len = strcspn(s, "\n");
+            if (p->collect_comments) record_comment(p, (int)row + 1, s, len);
+            s += len;
             continue;
         }
-        while (s >= starts[row + 1]) ++row;
         Token t = { .file = file, .line = (int)row + 1,
                     .column = (int)(s - starts[row]) + 1, .bol = bol, .space = space };
         if (s[0] == '/' && s[1] == '*') {

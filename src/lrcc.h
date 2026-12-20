@@ -38,6 +38,8 @@ typedef struct Parser {
     struct Symbol *symbols[4096];
     struct Scope *scope;
     struct Diagnostic *diagnostics;
+    struct VerifyComment *verify_comments;
+    bool collect_comments;
     Token *cur, *last, *pending;
     const char *path;
     int enum_state, attr_depth;
@@ -53,6 +55,7 @@ Token *preprocess(Parser *, const char *);
 void print_tokens(FILE *, Token *, bool);
 void compile_unit_end(Parser *);
 void compile_external(Parser *, Node *);
+void record_comment(Parser *, int, const char *, size_t);
 bool verify_diagnostics(Parser *);
 int translate(Parser *, const char *);
 #endif

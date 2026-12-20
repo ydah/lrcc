@@ -21,6 +21,7 @@ typedef enum { AUTO, C_SOURCE, PREPROCESSED, OBJECT } Language;
 typedef struct {
     char *path;
     Language lang;
+    char *output;
 } Input;
 
 static Language language(char *file) {
@@ -160,7 +161,7 @@ int main(int argc, char **argv) {
         char *arg = argv[i];
         const char *prefix;
         if (*arg != '-' || !arg[1])
-            inputs[count++] = (Input){arg, lang == AUTO ? language(arg) : lang};
+            inputs[count++] = (Input){arg, lang == AUTO ? language(arg) : lang, NULL};
         else if (!strcmp(arg, "-c")) object = true;
         else if (!strcmp(arg, "-S")) assembly = true;
         else if (!strcmp(arg, "-E")) options.preprocess_only = true;
@@ -194,6 +195,14 @@ int main(int argc, char **argv) {
     bool linking = !text && !assembly && !object;
     if (out && count > 1 && !linking) fail("multiple inputs with a single output", out);
     if (linking && !out) out = "a.out";
+    if (!text && !linking && !out) {
+        for (int i = 0; i < count; ++i) {
+            inputs[i].output = default_output(inputs[i].path, assembly ? ".s" : ".o");
+            for (int j = 0; j < i; ++j)
+                if (!strcmp(inputs[i].output, inputs[j].output))
+                    fail("multiple inputs would write", inputs[i].output);
+        }
+    }
     if (out && !strcmp(out, "-") && !assembly && !text) fail("binary output requires a file", NULL);
 #ifdef __APPLE__
     if (!options.darwin && !assembly && !text) fail("Linux target requires -S on macOS", NULL);
@@ -236,8 +245,7 @@ int main(int argc, char **argv) {
         if (linking) {
             link[nlink++] = result;
         } else {
-            char *name = out ? out : default_output(file, assembly ? ".s" : ".o");
-            publish(result, name, inputs, count);
+            publish(result, out ? out : inputs[i].output, inputs, count);
         }
     }
     if (linking) {

@@ -7,7 +7,9 @@ lrcc handles preprocessing through assembly generation and invokes the system `c
 ## Build and run
 
 The primary target is x86-64 Linux with glibc.
-Building from source requires a C17 compiler, Make, ar, Git, Ruby, and Bundler.
+Building from source requires a C17 compiler targeting x86-64, Make, ar, Git, Ruby, and Bundler.
+Floating-point constant evaluation uses x87 `long double` with a 64-bit significand.
+On macOS, the build also uses `-arch x86_64` for lrcc itself.
 On Linux, lrcc links against libatomic.
 The Linux tests assume GCC 14.
 
@@ -29,6 +31,19 @@ To pick up changes from `master`, run `bundle update lrama` followed by `make te
 The `build/lrcc.tar.gz` archive produced by `make dist` includes the generated parser.
 You can unpack the archive and run `make` without Ruby.
 Running the tests requires Ruby.
+
+## Language modes
+
+| Option | Key differences |
+| --- | --- |
+| `-std=c23` (default) | `bool` and `thread_local` are keywords. `int f()` declares a function with no parameters. |
+| `-std=c11`, `-std=c17` | `__STDC_VERSION__` is `201112L` or `201710L`, respectively. Both modes support declarations with unspecified parameters, old-style function definitions, default argument promotions, and trigraphs. |
+| `-std=gnu23` | Enables GNU extensions to C23 and sets `__GNUC__` and related macros to values corresponding to GCC 4.2.1 for system headers. |
+
+GNU mode supports alternate spellings such as `__typeof__`, `__attribute__`, assembly symbol names, statement expressions, `__int128`, and zero-length array members.
+lrcc supports basic inline assembly and extended assembly with integer and pointer operands.
+The extended form accepts the constraints `r`, `q`, `m`, `i`, `a`, `d`, `c`, `b`, `S`, `D`, and digits that tie inputs to outputs.
+See the [language mode tests](tests/dialects/test.rb) for examples.
 
 ## Inspect compilation stages
 
@@ -78,11 +93,17 @@ To generate Linux assembly on macOS, pass `--target=x86_64-linux-gnu -S` and spe
 
 ## Conformance checks
 
-Of the 159 constraint paragraphs in [N3220](https://www.open-std.org/jtc1/sc22/wg14/www/docs/n3220.pdf), 149 have both a valid example and a diagnostic test.
-Four paragraphs on conditional support for atomic types and on `#embed` have only runtime tests.
-Six paragraphs on decimal floating point have no tests yet.
-`ruby tools/conformance.rb --strict` exits with status 1 if any paragraph lacks a valid example or a diagnostic test.
-Each paragraph has representative tests that cover only some of the requirements in the standard.
+All 159 constraint paragraphs in [N3220](https://www.open-std.org/jtc1/sc22/wg14/www/docs/n3220.pdf) have a valid example and a diagnostic test.
+`make conformance` runs in `--strict` mode and fails on missing coverage or mismatched diagnostics.
+It also checks the numbers and order of all 131 items in the [Annex J.3 inventory](spec/impl-defined.yml) and the [implementation-defined behavior document](docs/impl-defined.md).
+
+- For the six paragraphs on decimal floating point, lrcc retains type information after diagnosing an unsupported type so it can detect mixed decimal and binary operands.
+  The valid examples use combinations of supported types.
+- The two paragraphs on atomic types are tested in the default configuration and with `-fno-atomics`, which disables atomic types and automatic linking of libatomic.
+- The two paragraphs on `#embed` use a static assertion to check the expansion of `limit(0)` with `if_empty` and a diagnostic test for an incomplete element with `lrcc::width(16)`.
+
+Each paragraph has representative tests.
+Passing them does not establish full C23 conformance.
 
 To check the paragraph numbers against the original text, obtain the N3220 PDF and run the following commands.
 
@@ -93,13 +114,17 @@ ruby tools/extract_constraints.rb build/n3220.txt
 
 ## Implementation status
 
-lrcc generates code for integers, pointers, structures, bit-fields, variable length arrays, variadic arguments, atomic operations, `float`, and `double`, among other features.
+lrcc supports integers, pointers, structures, bit-fields, variable length arrays, variadic arguments, atomic operations, and thread-local variables.
 The maximum width of `_BitInt` is 4096 bits.
 Operations on values 65 bits or wider use the bundled runtime.
-At `-O1`, lrcc folds integer constants and removes unused constants.
+It supports arithmetic, conversions, argument passing, and return values for `float`, `double`, `long double`, and their complex counterparts.
+Complex multiplication and division use helper functions from libgcc or compiler-rt.
 
-Features in the [design document](docs/design.md) that remain unsupported include definitions and uses of thread-local variables, complex numbers, and `long double` arithmetic.
-`-std=gnu23` permits extra semicolons at file scope and changes which system headers are selected.
-Support for GNU extensions is limited.
+At `-O1`, lrcc converts local variables to SSA form, propagates constants and copies, folds constants, eliminates dead instructions and unreachable code, and simplifies control flow.
+Within straight-line code, lrcc allocates registers by linear scan and applies peephole optimizations such as combining comparisons with branches.
+Values that live across branches or function calls use stack slots.
+
+Decimal floating-point arithmetic, `_Imaginary`, and the rounding directives `#pragma STDC FENV_ROUND` and `FENV_DEC_ROUND` are unsupported.
+Compatibility with every C11 and C17 requirement or GCC extension is not guaranteed.
 Some errors go undiagnosed, and unsupported code can produce incorrect results.
 See the [feature list](spec/features.yml), [implementation-defined behavior](docs/impl-defined.md), and [external project test coverage](spec/projects.yml) for details.

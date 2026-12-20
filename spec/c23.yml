@@ -1,0 +1,54 @@
+c23-bool-1.c:
+  sha256: 0824e326b4cd8037e7ca69c34315da81dd30ffd266dc4f0a02ac38d2eb1d8217
+  run: true
+c23-bool-limits-1.c:
+  sha256: 02b1a8413bb778717ec38d3667119d205678269ad1bcc98058e9c2596950fe5a
+c23-empty-init-1.c:
+  sha256: 828f824ba8541ca828ca9c2a68b4ebfa49706e3d8e8de6e179c5590632d8d799
+  run: true
+c23-empty-init-2.c:
+  sha256: 2005f598c5159f88cece26fd9c6ca92652fdae1e99883d3a958bdf6c401e6737
+  errors:
+    7: "object has incomplete type"
+    12: "object has incomplete type"
+    13: "object has incomplete type"
+    15: "variable length array requires empty initializer"
+    17: "compound literal cannot have variable length"
+c23-empty-init-4.c:
+  sha256: 00d7595f0445e67717f9a530972d94f063c1c2f6a4ecde6e6228a2e24bb0ea4f
+  errors:
+    9: "object has incomplete type"
+c23-nullptr-2.c:
+  sha256: a13ad4e49f58180ed749396f979f10cb2c980f1cfc5cc8b5a08f762aa4895933
+c23-parm-omit-1.c:
+  sha256: b852f97790296f21f9035f9e4b8c6868d0bbacf755da4f69d21ec60d16413f00
+c23-static-assert-2.c:
+  sha256: 1926acec35c1d06c008b3c454a9dd1ecc9d8d1e3cf4d3cec79fcfdef6fbd2bed
+  errors:
+    6: "static assertion failed"
+c23-static-assert-3.c:
+  sha256: 6cf92c8807a4cea72b5f183ee7480a01b5c1b999988475d172f5ac4c2a17a9c5
+c23-static-assert-4.c:
+  sha256: aa56fd19ac47f4cf0554f336209ed6fbabd8e5405e318930a1e2ec315f3cad86
+  errors:
+    5: "static assertion failed"
+    6: "static assertion failed: \"message\""
+c23-stdarg-1.c:
+  sha256: d82cecddfbb24fc96c70a0339cdc3392a7c2b0fad1fe73bf23f9bff1de4aa33d
+c23-stdatomic-1.c:
+  sha256: ce2600a526202ca7c70917cbacb9f8b3b4fc8f05dac4633227cd45686bb24a34
+c23-version-1.c:
+  sha256: d1f000fcd2517aa4a226462cf8cf125edfc48a08889a660f77fb4d3e0aba892b
+n2350.c:
+  sha256: dd465978aea9c659fc70c038e9deeef93a0228c0819228fa683989aa7bad62d4
+n2412.c:
+  sha256: ab01a58792bdc84536f1145a4121db7705be53ec96470d2b27537f56e4c5fd22
+  flags: [-ffreestanding]
+n2508.c:
+  sha256: d19c01a925da6692fe64e76b5da5cf633efa4fe5f80a7371ad260daade34e4f8
+n2549.c:
+  sha256: be1b4471f9ab1d69d4ac60b56f5369b2745a56c34c24b8eb777119b3982854e6
+n2930.c:
+  sha256: f4605cb3701afd461ebdc69dd817d0c059e1653572a04b19a7116d48aa4a0941
+  errors:
+    8: "syntax error, unexpected TYPEOF_UNQUAL, expecting ';'"

@@ -55,10 +55,27 @@ static Type *pointer(Function *f, Type *base) {
     return derived(f, base, PTR_T, 8);
 }
 
-static Object *lookup(Function *f, Node *id) {
-    for (Object *o = f->objects; o; o = o->next)
-        if (!o->tag && !strcmp(id->tok->text, o->name)) return o;
+static Object *find_name(Function *f, const char *name, bool tag) {
+    Unit *unit = f->p->sema;
+    for (Object *o = f->objects; o != unit->globals; o = o->next)
+        if (o->tag == tag && !strcmp(name, o->name)) return o;
+    for (Object *o = unit->names[name_bucket(name)]; o; o = o->bucket_next)
+        if (o->tag == tag && !strcmp(name, o->name)) return o;
     return NULL;
+}
+
+static Object *lookup(Function *f, Node *id) {
+    return find_name(f, id->tok->text, false);
+}
+
+// Only index complete file-scope declarations. Prototype and block scopes are transient.
+static void publish_globals(Unit *unit, Object *head) {
+    for (Object *o = head; o != unit->globals; o = o->next) {
+        Object **bucket = &unit->names[name_bucket(o->name)];
+        o->bucket_next = *bucket;
+        *bucket = o;
+    }
+    unit->globals = head;
 }
 
 static bool has(Node *specs, const char *kind) {
@@ -603,10 +620,7 @@ static void check_promoted_names(Function *f, Type *record, Type *nested, Token 
 }
 
 static Object *find_tag(Function *f, Node *tag) {
-    if (is(tag, "id"))
-        for (Object *o = f->objects; o; o = o->next)
-            if (o->tag && !strcmp(o->name, tag->tok->text)) return o;
-    return NULL;
+    return is(tag, "id") ? find_name(f, tag->tok->text, true) : NULL;
 }
 
 static Object *bind_tag(Function *f, Node *tag, Type *t) {
@@ -1760,11 +1774,11 @@ void compile_external(Parser *p, Node *n) {
     if (!p->sema) p->sema = alloc_mem(&p->unit, sizeof(Unit));
     Unit *unit = p->sema;
     Function f = {.p = p, .objects = unit->globals};
-    if (is(n, "enum_forward")) { enumeration(&f, n); unit->globals = f.objects; return; }
+    if (is(n, "enum_forward")) { enumeration(&f, n); publish_globals(unit, f.objects); return; }
     if (is(n, "static_assert")) { assertion(&f, n); return; }
     if (is(n, "decl")) {
         declaration(&f, n);
-        unit->globals = f.objects;
+        publish_globals(unit, f.objects);
         return;
     }
     if (!is(n, "function")) {
@@ -1778,7 +1792,7 @@ void compile_external(Parser *p, Node *n) {
         error_at(p, decl->tok, "expected a function declarator");
         return;
     }
-    unit->globals = f.objects;
+    publish_globals(unit, f.objects);
     f.result = fn->type->base;
     f.variadic = fn->type->variadic;
     f.params = fn->type->params;

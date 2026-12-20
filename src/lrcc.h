@@ -33,6 +33,14 @@ struct Node {
     struct Binding *params;
 };
 
+enum { NAME_BUCKETS = 2048 };
+
+static inline unsigned name_bucket(const char *name) {
+    unsigned h = 0;
+    while (*name) h = h * 31 + (unsigned char)*name++;
+    return h % NAME_BUCKETS;
+}
+
 typedef struct Parser {
     FILE *out;
     bool darwin, gnu, dump_ir, dump_ast, trace_ctx, optimize, syntax_only, verify, debug;
@@ -45,6 +53,7 @@ typedef struct Parser {
     void *sema;
     struct Symbol *symbols[4096];
     struct Scope *scope;
+    struct Binding *file_names[NAME_BUCKETS];
     struct Diagnostic *diagnostics;
     struct VerifyComment *verify_comments;
     bool collect_comments;

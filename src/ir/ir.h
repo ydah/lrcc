@@ -62,11 +62,12 @@ typedef struct Object {
     int64_t value;
     unsigned char *bytes;
     Reloc *relocs;
-    struct Object *next;
+    struct Object *next, *bucket_next;
 } Object;
 
 typedef struct {
     Object *globals, *private_data;
+    Object *names[NAME_BUCKETS];
     int literal_count;
     struct SourceFile *files;
 } Unit;

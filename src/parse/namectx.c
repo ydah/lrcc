@@ -24,9 +24,11 @@ void pop(Parser *p) {
 }
 
 bool is_type(Parser *p, const char *name) {
-    for (Scope *s = p->scope; s; s = s->parent)
+    for (Scope *s = p->scope; s && s->parent; s = s->parent)
         for (Binding *b = s->names; b; b = b->next)
             if (name == b->name) return b->type;
+    for (Binding *b = p->file_names[name_bucket(name)]; b; b = b->next)
+        if (name == b->name) return b->type;
     return !strcmp(name, "__builtin_va_list");
 }
 
@@ -36,8 +38,9 @@ Node *declare(Parser *p, Node *d, bool type) {
     Binding *b = alloc_mem(&p->unit, sizeof *b);
     b->name = id->tok->text;
     b->type = type;
-    b->next = p->scope->names;
-    p->scope->names = b;
+    Binding **head = p->scope->parent ? &p->scope->names : &p->file_names[name_bucket(b->name)];
+    b->next = *head;
+    *head = b;
     if (p->trace_ctx) fprintf(stderr, "declare %s %s\n", type ? "typedef" : "variable", b->name);
     return d;
 }

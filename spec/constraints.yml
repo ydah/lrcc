@@ -476,6 +476,9 @@
   summary: No unspecified VLA size in function definitions
 - paragraph: 6.10.1p8
   summary: Permitted whitespace in preprocessing directives
+  diagnostic: invalid whitespace in directive
+  valid: tests/run/definitions.c
+  invalid: tests/constraints/whitespace.c
 - paragraph: 6.10.1p9
   summary: Recognized preprocessing parameters
   diagnostic: unsupported embed parameter
@@ -547,10 +550,19 @@
   invalid: tests/constraints/if_empty.c
 - paragraph: 6.10.5p1
   summary: Replacement list identity including whitespace separation
+  diagnostic: incompatible macro redefinition
+  valid: tests/run/definitions.c
+  invalid: tests/constraints/redefinition.c
 - paragraph: 6.10.5p2
   summary: Conditions for redefining an existing macro
+  diagnostic: incompatible macro redefinition
+  valid: tests/run/definitions.c
+  invalid: tests/constraints/replacement.c
 - paragraph: 6.10.5p3
   summary: Separator before object-like replacement list
+  diagnostic: missing whitespace after macro name
+  valid: tests/run/definitions.c
+  invalid: tests/constraints/separator.c
 - paragraph: 6.10.5p4
   summary: Function-like macro argument count and closing parenthesis
   diagnostic: too few macro arguments
@@ -583,3 +595,6 @@
   invalid: tests/constraints/paste.c
 - paragraph: 6.10.6p1
   summary: Ordinary string for presumed filename
+  diagnostic: expected ordinary string literal
+  valid: tests/run/definitions.c
+  invalid: tests/constraints/filename.c

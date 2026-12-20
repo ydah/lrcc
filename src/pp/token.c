@@ -155,10 +155,14 @@ Token *tokenize(Parser *p, const char *file, const char *src) {
     row = 0;
     Token head = {0}, *tail = &head;
     bool bol = true, space = false;
-    Token *previous = &head;
+    Token *previous = &head, *directive = NULL;
     for (const char *s = buf; *s;) {
         if (isspace((unsigned char)*s)) {
-            if (*s == '\n') bol = true;
+            if (*s == '\n') {
+                bol = true;
+                directive = NULL;
+            } else if (directive && *s != ' ' && *s != '\t')
+                error_at(p, directive, "invalid whitespace in directive");
             space = true;
             ++s;
             continue;
@@ -195,6 +199,7 @@ Token *tokenize(Parser *p, const char *file, const char *src) {
         previous = tail;
         tail = tail->next = alloc_mem(&p->unit, sizeof t);
         *tail = t;
+        if (bol && is(tail, "#")) directive = tail;
         s = end;
         space = bol = false;
     }

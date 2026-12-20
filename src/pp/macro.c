@@ -42,6 +42,17 @@ void undefine(PP *pp, Token *name) {
     if (*slot) *slot = (*slot)->next;
 }
 
+static bool same_tokens(Token *a, Token *b, bool replacement) {
+    bool separate = false;
+    while (a && b) {
+        if (!is(a, b->text) || (separate && a->space != b->space)) return false;
+        separate = replacement;
+        a = a->next;
+        b = b->next;
+    }
+    return !a && !b;
+}
+
 void define(PP *pp, Token *name) {
     if (!ident(name)) {
         error_at(pp->p, name, "expected macro name");
@@ -84,6 +95,9 @@ void define(PP *pp, Token *name) {
             return;
         }
         t = t->next;
+    } else if (t && !t->space) {
+        error_at(pp->p, name, "missing whitespace after macro name");
+        return;
     }
     m->body = t;
     int depth = 0;
@@ -114,7 +128,13 @@ void define(PP *pp, Token *name) {
     }
     if (depth) error_at(pp->p, name, "unterminated __VA_OPT__");
     Macro **slot = lookup(pp, name->text);
-    if (*slot) m->next = (*slot)->next;
+    Macro *old = *slot;
+    if (old) {
+        if (m->function != old->function || m->variadic != old->variadic ||
+            !same_tokens(m->params, old->params, false) || !same_tokens(m->body, old->body, true))
+            error_at(pp->p, name, "incompatible macro redefinition of '%s'", name->text);
+        return;
+    }
     *slot = m;
 }
 

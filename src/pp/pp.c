@@ -336,7 +336,9 @@ static Token *process(PP *pp, const char *path, FILE *fp) {
                 }
                 delta += value - t->line - 1;
                 Token *name = num->next;
-                if (name && *name->text == '"' && strlen(name->text) >= 2)
+                if (is(cmd, "line") && name && (*name->text != '"' || name->next))
+                    error_at(p, name, "expected ordinary string literal in #line");
+                else if (name && *name->text == '"' && strlen(name->text) >= 2)
                     file = intern(p, name->text + 1, strlen(name->text) - 2);
             } else if (is(cmd, "define") && arg) define(pp, arg);
             else if (is(cmd, "undef") && arg) undefine(pp, arg);

@@ -408,10 +408,28 @@ static void assertion(Function *f, Node *n) {
                  n->child->next ? n->child->next->tok->text : "");
 }
 
-static Member *member(Type *t, Node *id) {
-    for (Member *m = t->members; m; m = m->next)
-        if (!strcmp(m->name, id->tok->text)) return m;
+static Member *member(Function *f, Type *t, const char *name) {
+    for (Member *m = t->members; m; m = m->next) {
+        if (m->name) {
+            if (!strcmp(m->name, name)) return m;
+        } else {
+            Member *inner = member(f, m->type, name);
+            if (!inner) continue;
+            Member *promoted = alloc_mem(&f->p->function, sizeof(Member));
+            *promoted = *inner;
+            promoted->offset += m->offset;
+            promoted->next = m->next;
+            return promoted;
+        }
+    }
     return NULL;
+}
+
+static void check_promoted_names(Function *f, Type *record, Type *nested, Token *tok) {
+    for (Member *m = nested->members; m; m = m->next) {
+        if (!m->name) check_promoted_names(f, record, m->type, tok);
+        else if (member(f, record, m->name)) error_at(f->p, tok, "duplicate member");
+    }
 }
 
 static Object *find_tag(Function *f, Node *tag) {
@@ -450,12 +468,16 @@ static Type *record(Function *f, Node *n) {
         if (is(field, "static_assert")) { assertion(f, field); continue; }
         Node *spec = field->child;
         Type *base = base_type(f, spec);
-        if (!spec->next) unsupported(f->p, field);
-        for (Node *d = spec->next; d; d = d->next) {
+        bool anonymous = !spec->next;
+        if (anonymous && (base->kind != RECORD_T || !is(spec->child->child, "empty"))) {
+            unsupported(f->p, field);
+            continue;
+        }
+        for (Node *d = anonymous ? spec : spec->next; d; d = d->next) {
             Node *id = NULL;
             Node *width = is(d, "bits") ? (d->child->next ? d->child->next : d->child) : NULL;
             Node *decl = width ? (d->child == width ? NULL : d->child) : d;
-            Type *t = declarator(f, decl, base, &id);
+            Type *t = anonymous ? base : declarator(f, decl, base, &id);
             if (width) {
                 if ((t->kind != INT_T && t->kind != BOOL_T) || t->size > 8) {
                     error_at(f->p, d->tok, "invalid bit-field type");
@@ -472,7 +494,7 @@ static Type *record(Function *f, Node *n) {
                 int64_t pos = r->is_union ? 0 : bits;
                 if (!w || pos % unit + w > unit) pos = (pos + unit - 1) & -unit;
                 if (id) {
-                    if (member(r, id)) error_at(f->p, id->tok, "duplicate member");
+                    if (member(f, r, id->tok->text)) error_at(f->p, id->tok, "duplicate member");
                     Member *m = alloc_mem(&f->p->unit, sizeof(Member));
                     m->name = id->tok->text;
                     m->type = t;
@@ -493,14 +515,15 @@ static Type *record(Function *f, Node *n) {
             }
             bool flexible = t->kind == ARRAY_T && !r->is_union && r->members &&
                             !d->next && field == last_member;
-            if (!id || variably_modified(t) || (!t->size && !flexible) || t->size > INT_MAX - size - 16) {
+            if ((!id && !anonymous) || variably_modified(t) || (!t->size && !flexible) || t->size > INT_MAX - size - 16) {
                 error_at(f->p, d->tok, "invalid member declaration");
                 continue;
             }
-            if (member(r, id)) error_at(f->p, id->tok, "duplicate member");
+            if (anonymous) check_promoted_names(f, r, t, d->tok);
+            else if (member(f, r, id->tok->text)) error_at(f->p, id->tok, "duplicate member");
             Member *m = alloc_mem(&f->p->unit, sizeof(Member));
             m->type = t;
-            m->name = id->tok->text;
+            m->name = id ? id->tok->text : NULL;
             if (!r->is_union) m->offset = (size + t->align - 1) & -t->align;
             if (m->offset + t->size > size) size = m->offset + t->size;
             bits = (int64_t)size * 8;
@@ -676,7 +699,7 @@ static int64_t member_offset(Function *f, Node *n) {
             offset += index * t->size;
         } else {
             Node *id = is(d, "member") ? d->child : d;
-            Member *m = member(t, id);
+            Member *m = member(f, t, id->tok->text);
             if (!m || m->width || m->offset > INT64_MAX - offset) {
                 error_at(f->p, id->tok, "unknown member '%s' in offsetof", id->tok->text);
                 return 0;
@@ -871,7 +894,7 @@ static Type *expr(Function *f, Node *n) {
         else if (is(n, "->")) error_at(p, n->tok, "expected a pointer");
         if (t->kind == OPAQUE_T) { unsupported(p, n); return s->type; }
         if (t->nonatomic) error_at(p, n->tok, "member access on an atomic record");
-        Member *m = member(t, b);
+        Member *m = member(f, t, b->tok->text);
         if (!m) error_at(p, b->tok, "unknown member '%s'", b->tok->text);
         else {
             s->type = m->type;
@@ -950,7 +973,7 @@ static void initialize(Function *f, Type *t, Node *n, int off, Init ***tail) {
                 if (is(designator, "subscript") && t->kind == ARRAY_T)
                     index = required_constant(f, designator->child);
                 else if (is(designator, "member") && t->kind == RECORD_T)
-                    m = member(t, designator->child);
+                    m = member(f, t, designator->child->tok->text);
                 else { unsupported(f->p, it); return; }
                 v = designator->next;
             }

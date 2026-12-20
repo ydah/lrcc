@@ -270,13 +270,17 @@ static Type *record(Function *f, Node *n) {
         binding->next = f->objects;
         f->objects = binding;
     }
+    Node *last_member = NULL;
     // Keep header declarations usable through pointers until bit-field layout is available.
     for (Node *field = fields ? fields->child : NULL; field; field = field->next) {
+        if (is(field, "field")) last_member = field;
         if (has(field, "bits")) {
             r->kind = OPAQUE_T;
             return r;
         }
     }
+    // Keep the tag incomplete until the closing brace.
+    int size = 0;
     Member **tail = &r->members;
     for (Node *field = fields ? fields->child : NULL; field; field = field->next) {
         if (is(field, "static_assert")) { assertion(f, field); continue; }
@@ -288,12 +292,11 @@ static Type *record(Function *f, Node *n) {
             Type *t = declarator(f, d, base, &id);
             if (t->kind == OPAQUE_T && !t->size) {
                 r->kind = OPAQUE_T;
-                r->size = 0;
                 return r;
             }
             bool flexible = t->kind == ARRAY_T && !r->is_union && r->members &&
-                            !d->next && !field->next;
-            if (!id || (!t->size && !flexible) || t->size > INT_MAX - r->size - 16) {
+                            !d->next && field == last_member;
+            if (!id || (!t->size && !flexible) || t->size > INT_MAX - size - 16) {
                 error_at(f->p, d->tok, "invalid member declaration");
                 continue;
             }
@@ -301,14 +304,14 @@ static Type *record(Function *f, Node *n) {
             Member *m = alloc_mem(&f->p->unit, sizeof(Member));
             m->type = t;
             m->name = id->tok->text;
-            if (!r->is_union) m->offset = (r->size + t->align - 1) & -t->align;
-            if (m->offset + t->size > r->size) r->size = m->offset + t->size;
+            if (!r->is_union) m->offset = (size + t->align - 1) & -t->align;
+            if (m->offset + t->size > size) size = m->offset + t->size;
             if (t->align > r->align) r->align = t->align;
             *tail = m;
             tail = &m->next;
         }
     }
-    r->size = (r->size + r->align - 1) & -r->align;
+    r->size = (size + r->align - 1) & -r->align;
     return r;
 }
 

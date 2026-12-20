@@ -18,9 +18,9 @@ typedef struct Member {
 } Member;
 
 struct Type {
-    enum { VOID_T, BOOL_T, INT_T, PTR_T, ARRAY_T, FUNC_T, RECORD_T } kind;
+    enum { VOID_T, BOOL_T, INT_T, PTR_T, ARRAY_T, FUNC_T, RECORD_T, OPAQUE_T } kind;
     int size, align;
-    bool unsig, is_union, variadic;
+    bool unsig, is_union, variadic, opaque_params;
     int arity;
     Member *members;
     Type *base;

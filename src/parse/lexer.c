@@ -106,7 +106,12 @@ int yylex(YYSTYPE *value, YYLTYPE *loc, Parser *p) {
         *loc = p->last;
         return 0;
     }
-    if (t->embed) t = take_embed(p);
+    // A complete braced payload can stay packed until the element type is known.
+    Token *end = t->next;
+    if (t->embed && end && !strcmp(end->text, ",")) end = end->next;
+    bool packed = t->embed && !p->dump_ast && p->last && !strcmp(p->last->text, "{") &&
+                  end && !strcmp(end->text, "}");
+    if (t->embed && !packed) t = take_embed(p);
     else p->cur = t->next;
     p->last = *loc = t;
     int k = kind(p,t);

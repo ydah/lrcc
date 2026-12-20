@@ -73,6 +73,7 @@ typedef struct Init {
     Type *type;
     int offset;
     Node *expr;
+    Embed *payload;
     int64_t value;
     Member *field;
     struct Init *next;
@@ -150,6 +151,7 @@ void optimize(Function *);
 void lower(Function *, Node *params, Node *body);
 void emit_x86(Function *);
 void emit_object(Parser *, Object *);
+Object *byte_object(Parser *, unsigned char *, int, bool);
 int literal_bytes(Parser *, Node *, unsigned char **, bool *);
 int64_t convert_integer(Type *, int64_t);
 bool fold_binary(const char *, Type *, int64_t, int64_t, int64_t *);

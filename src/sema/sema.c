@@ -772,11 +772,10 @@ static Type *enumeration(Function *f, Node *n) {
     return t;
 }
 
-static Object *string_object(Parser *p, Node *n) {
+Object *byte_object(Parser *p, unsigned char *bytes, int size, bool utf8) {
     Unit *unit = p->sema;
     Object *o = alloc_mem(&p->unit, sizeof(Object));
-    bool utf8 = false;
-    int size = literal_bytes(p, n, &o->bytes, &utf8) + 1;
+    o->bytes = bytes;
     char name[40];
     int len = snprintf(name, sizeof name, "L.lrcc.str.%d", ++unit->literal_count);
     o->name = intern(p, name, len);
@@ -786,6 +785,13 @@ static Object *string_object(Parser *p, Node *n) {
     o->next = unit->private_data;
     unit->private_data = o;
     return o;
+}
+
+static Object *string_object(Parser *p, Node *n) {
+    unsigned char *bytes;
+    bool utf8 = false;
+    int size = literal_bytes(p, n, &bytes, &utf8) + 1;
+    return byte_object(p, bytes, size, utf8);
 }
 
 static Type *value(Function *f, Node *n) {
@@ -1174,6 +1180,39 @@ static Type *expr(Function *f, Node *n) {
 
 static void initialize(Function *f, Type *t, Node *n, int off, Init ***tail) {
     if (is(n, "list")) {
+        if (is(n->child, "number") && n->child->tok->embed) {
+            Token *source = n->child->tok;
+            Embed *e = source->embed;
+            if (t->kind == ARRAY_T && t->base->kind == INT_T && t->base->size == 1 &&
+                !t->base->bits && !t->base->nonatomic) {
+                if (e->length > (size_t)(t->size ? t->size : INT_MAX)) {
+                    error_at(f->p, source, "excess initializer for array");
+                    return;
+                }
+                if (!t->size) t->size = (int)e->length;
+                Init *init = alloc_mem(&f->p->function, sizeof *init);
+                init->type = t;
+                init->offset = off;
+                init->payload = e;
+                **tail = init;
+                *tail = &init->next;
+                return;
+            }
+            // Other types still require conversion and validation of each element.
+            Token *saved = f->p->cur;
+            f->p->cur = source;
+            Node **at = &n->child;
+            while (f->p->cur == source) {
+                Token *number = take_embed(f->p);
+                Node *item = alloc_mem(&f->p->function, sizeof *item);
+                item->tok = number;
+                item->kind = "number";
+                *at = item;
+                at = &item->next;
+                if (f->p->cur == source) take_embed(f->p);
+            }
+            f->p->cur = saved;
+        }
         Member *m = t->members;
         int64_t index = 0;
         bool incomplete = !t->size;
@@ -1418,6 +1457,10 @@ static void declaration(Function *f, Node *n) {
                     end = i->offset + bytes;
                     while (*slot && (*slot)->offset + 8 <= i->offset) slot = &(*slot)->next;
                     while (*slot && (*slot)->offset < end) *slot = (*slot)->next;
+                    if (i->payload) {
+                        memcpy(o->bytes + i->offset, i->payload->data, i->payload->length);
+                        continue;
+                    }
                     if (i->expr && i->type->kind == PTR_T && !has(specs, "constexpr")) {
                         uint64_t addend = 0;
                         const char *name = static_address(i->expr, false, &addend);

@@ -260,6 +260,10 @@ static void instruction(Function *f, Inst *i, Arguments *params) {
         fprintf(out, "\tmovq %s%s@GOTPCREL(%%rip), %%rax\n", f->p->darwin ? "_" : "", i->name);
     } else if (!strcmp(op, "symbol")) {
         fprintf(out, "\tleaq %s%s(%%rip), %%rax\n", f->p->darwin ? "_" : "", i->name);
+    } else if (!strcmp(op, "copy_bytes")) {
+        fprintf(out, "\tleaq %s%s(%%rip), %%rsi\n", f->p->darwin ? "_" : "", i->name);
+        fprintf(out, "\tmovq %%rax, %%rdi\n\tmovl $%d, %%ecx\n\trep movsb\n", (int)i->imm);
+        return;
     } else if (!strcmp(op, "zero")) {
         fputs("\tmovq %rax, %rdi\n", out);
         if (!i->b) fprintf(out, "\tmovl $%d, %%ecx\n", (int)i->imm);
@@ -339,6 +343,17 @@ void emit_object(Parser *p, Object *o) {
                 fprintf(out, "\t.quad %s%s%+" PRId64 "\n", prefix, r->name, r->addend);
                 r = r->next;
                 k += 8;
+            } else if ((r ? r->offset : o->type->size) - k >= 32) {
+                char chunk[129];
+                for (int j = 0; j < 128; j += 4) {
+                    unsigned c = o->bytes[k++];
+                    chunk[j] = '\\';
+                    chunk[j + 1] = '0' + (c >> 6);
+                    chunk[j + 2] = '0' + ((c >> 3) & 7);
+                    chunk[j + 3] = '0' + (c & 7);
+                }
+                chunk[128] = 0;
+                fprintf(out, "\t.ascii \"%s\"\n", chunk);
             } else fprintf(out, "\t.byte %u\n", o->bytes[k++]);
         }
     } else {

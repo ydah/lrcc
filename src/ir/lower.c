@@ -227,6 +227,13 @@ static int initialize_local(Function *f, Node *d, Node *initializer) {
             int offset = constant(f, &long_type, i->offset);
             ptr = emit(f, "+", &long_type, addr, offset)->dest;
         }
+        if (i->payload) {
+            int len = (int)i->payload->length;
+            Inst *copy = emit(f, "copy_bytes", NULL, ptr, 0);
+            copy->name = byte_object(f->p, i->payload->data, len, true)->name;
+            copy->imm = len;
+            continue;
+        }
         int v = i->expr ? converted(f, i->expr, i->type) : constant(f, i->type, i->value);
         store(f, i->type, ptr, v, i->field);
     }

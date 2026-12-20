@@ -15,13 +15,6 @@ static inline bool ident_start(unsigned char ch) {
     return ch == '_' || isalpha(ch) || ch >= 128;
 }
 
-typedef struct Embed {
-    size_t length, index;
-    bool comma;
-    Token **cache;
-    unsigned char data[];
-} Embed;
-
 char *read_input(Parser *p, FILE *fp, Token *where, size_t limit, size_t *length);
 Token *tokenize(Parser *p, const char *file, const char *src);
 

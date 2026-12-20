@@ -16,6 +16,13 @@ struct Token {
     struct Embed *embed;
 };
 
+typedef struct Embed {
+    size_t length, index;
+    bool comma;
+    Token **cache;
+    unsigned char data[];
+} Embed;
+
 typedef struct Node Node;
 struct Node {
     const char *kind;

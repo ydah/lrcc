@@ -181,3 +181,36 @@ Dir.mktmpdir do |dir|
   pp.call("#define F(...) __VA_OPT__(x", bad: /unterminated/)
   pp.call("#if 0\n#else\n#else\n#endif", bad: /after/)
 end
+
+Dir.mktmpdir("embed-", File.dirname(compiler)) do |dir|
+  source = File.join(dir, "blob.c")
+  bytes = (0..255).to_a.pack("C*") * 32
+  File.binwrite(File.join(dir, "blob"), bytes)
+  File.write(source, <<~C)
+    unsigned char global[] = {
+    #embed "blob"
+    };
+    int integers[] = {
+    #embed "blob" limit(3)
+    };
+    int main(void) {
+      unsigned char local[8200] = {
+      #embed "blob"
+      };
+      if (sizeof global != 8192 || sizeof integers != 3 * sizeof(int)) return 1;
+      if (local[8199] || integers[2] != 2) return 2;
+      for (int i=0; i<8192; i++)
+        if (global[i] != (i & 255) || local[i] != global[i]) return 3;
+      return 0;
+    }
+  C
+  asm, err, status = Open3.capture3(compiler, "-S", source, "-o", "-")
+  abort err unless status.success?
+  abort "embedded data expanded per byte" if asm.lines.size > 2048
+  exe = File.join(dir, "check")
+  system(compiler, "-O1", source, "-o", exe, exception: true)
+  system(exe, exception: true)
+  File.write(source, "char a[2] = {\n#embed \"blob\"\n};\n")
+  _, err, status = Open3.capture3(compiler, "-S", source, "-o", "-")
+  abort "expected excess initializer" if status.success? || !err.include?("excess initializer")
+end

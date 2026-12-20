@@ -12,6 +12,9 @@
 #include <sys/stat.h>
 #include <sys/wait.h>
 #include <unistd.h>
+#ifdef __APPLE__
+#include <mach-o/dyld.h>
+#endif
 
 static Arena driver;
 static char *tmpdir, **temps;
@@ -64,6 +67,11 @@ static const char *headers(const char *exe) {
 #ifdef __linux__
     if (realpath("/proc/self/exe", path)) exe = path;
 #else
+#ifdef __APPLE__
+    char executable[PATH_MAX];
+    uint32_t size = sizeof executable;
+    if (!_NSGetExecutablePath(executable, &size)) exe = executable;
+#endif
     if (realpath(exe, path)) exe = path;
 #endif
     return join(directory(exe), "include");

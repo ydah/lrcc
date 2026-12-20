@@ -12,6 +12,10 @@ Dir.mktmpdir do |dir|
       out
     end
 
+    path = {"PATH" => "#{File.dirname(compiler)}:#{ENV.fetch("PATH")}"}
+    _, err, status = Open3.capture3(path, "lrcc", "-E", "-", stdin_data: "#include <stddef.h>\n")
+    abort "headers unavailable via PATH: #{err}" unless status.success?
+
     source = "input file.c"
     text = "int main(void) { return 6*7; }\n"
     File.write(source, text)

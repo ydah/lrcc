@@ -13,7 +13,7 @@ end
 
 Dir.mktmpdir do |dir|
   Dir["tests/run/*.c"].sort.each do |src|
-    exe = File.join(dir, "test")
+    exe = File.join(dir, File.basename(src, ".c"))
     run(cc, src, "-o", exe)
     run(exe, code: 42)
   end

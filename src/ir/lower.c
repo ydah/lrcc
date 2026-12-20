@@ -56,7 +56,25 @@ static int scale(Function *f, int v, int size) {
     return size == 1 ? v : emit(f, "*", &long_type, v, constant(f, &long_type, size))->dest;
 }
 
+static int initialize_local(Function *f, Node *d, Node *initializer) {
+    Object *o = sem(d)->obj;
+    int addr = local(f, o->slot);
+    if (is(initializer, "list") || o->type->kind == ARRAY_T)
+        emit(f, "zero", NULL, addr, 0)->imm = o->type->size;
+    for (Init *i = sem(d)->init; i; i = i->next) {
+        int ptr = addr;
+        if (i->offset) {
+            int offset = constant(f, &long_type, i->offset);
+            ptr = emit(f, "+", &long_type, addr, offset)->dest;
+        }
+        int v = i->expr ? converted(f, i->expr, i->type) : constant(f, i->type, i->value);
+        store(f, i->type, ptr, v);
+    }
+    return addr;
+}
+
 static int address(Function *f, Node *n) {
+    if (is(n, "literal")) return initialize_local(f, n, n->child->next);
     if (is(n, "id") || is(n, "string")) {
         Object *obj = sem(n)->obj;
         if (obj->slot) return local(f, obj->slot);
@@ -96,6 +114,7 @@ static int conditional(Function *f, Node *n) {
 static int expr(Function *f, Node *n) {
     Node *a = n->child, *b = a ? a->next : NULL;
     Type *t = type(n);
+    if (t->kind == FUNC_T && is(n, "id")) return address(f, n);
     if (sem(n)->lvalue) {
         int addr = address(f, n);
         return t->kind == ARRAY_T ? addr : emit(f, "load", t, addr, 0)->dest;
@@ -181,21 +200,7 @@ static void stmt(Function *f, Node *n) {
     } else if (is(n, "decl")) {
         for (Node *init = a->next; init; init = init->next) {
             Node *d = init->child;
-            Object *o = sem(d)->obj;
-            if (d->next) {
-                int addr = local(f, o->slot);
-                if (is(d->next, "list") || o->type->kind == ARRAY_T)
-                    emit(f, "zero", NULL, addr, 0)->imm = o->type->size;
-                for (Init *i = sem(d)->init; i; i = i->next) {
-                    int ptr = addr;
-                    if (i->offset) {
-                        int offset = constant(f, &long_type, i->offset);
-                        ptr = emit(f, "+", &long_type, addr, offset)->dest;
-                    }
-                    int v = i->expr ? converted(f, i->expr, i->type) : constant(f, i->type, i->value);
-                    store(f, i->type, ptr, v);
-                }
-            }
+            if (d->next) initialize_local(f, d, d->next);
         }
     } else if (is(n, "return")) {
         emit(f, "ret", NULL, a ? converted(f, a, f->result) : 0, 0);

@@ -16,6 +16,8 @@ static Type va_record = {.kind = RECORD_T, .size = 24, .align = 8};
 static Type va_list_type = {.kind = ARRAY_T, .size = 24, .align = 8, .base = &va_record};
 static Type char_type = {.kind = INT_T, .size = 1, .align = 1};
 static Type *expr(Function *, Node *);
+static void initialize(Function *, Type *, Node *, int, Init ***);
+static void reserve(Function *, Object *, Node *);
 static Type *enumeration(Function *, Node *);
 static Type *record(Function *, Node *);
 static int64_t required_constant(Function *, Node *);
@@ -455,7 +457,18 @@ static Type *expr(Function *f, Node *n) {
     Parser *p = f->p;
     Node *a = n->child, *b = a ? a->next : NULL;
     Sem *s = annotate(f, n);
-    if (is(n, "offsetof")) {
+    if (is(n, "literal")) {
+        if (!f->depth || !is(a, "type")) {
+            unsupported(p, n);
+            return s->type;
+        }
+        Object *o = s->obj = alloc_mem(&p->function, sizeof(Object));
+        o->type = s->type = expr(f, a);
+        Init **tail = &s->init;
+        initialize(f, o->type, b, 0, &tail);
+        reserve(f, o, n);
+        s->lvalue = true;
+    } else if (is(n, "offsetof")) {
         s->value = member_offset(f, n);
         s->type = &ulong_type;
         n->kind = "number";

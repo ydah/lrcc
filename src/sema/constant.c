@@ -1,5 +1,6 @@
 #include "src/ir/ir.h"
 #include <ctype.h>
+#include <stdlib.h>
 
 static unsigned digit(int c) {
     return isdigit(c) ? c - '0' : tolower(c) - 'a' + 10;
@@ -61,9 +62,33 @@ int64_t convert_integer(Type *t, int64_t value) {
     }
 }
 
+static bool representable(int op, int bits, uint64_t *x, uint64_t *y, uint64_t *z) {
+    if (op != W_ADD && op != W_SUB && op != W_NEG && op != W_DIV &&
+        op != W_SHL && op != W_MUL) return true;
+    int last = (bits - 1) / 64;
+    uint64_t sign = (uint64_t)1 << ((bits - 1) % 64);
+    bool a = (x[last] & sign) != 0, result = (z[last] & sign) != 0;
+    if (op == W_NEG) return !(a && result);
+    if (op == W_SHL) {
+        if (a || result) return false;
+    } else {
+        bool b = (y[last] & sign) != 0;
+        if (op == W_ADD) return a != b || result == a;
+        if (op == W_SUB) return a == b || result == a;
+        if (op == W_DIV) return !(a && b && result);
+        if (!__lrcc_wide(NULL, -bits, y, -bits, NULL, W_BOOL)) return true;
+        if (a && b && result) return false;
+    }
+    // A product or left shift that discarded significant bits cannot round-trip.
+    uint64_t back[BITINT_WORDS];
+    return __lrcc_wide(back, -bits, z, -bits, y, op == W_SHL ? W_SHR : W_DIV) &&
+           __lrcc_wide(NULL, -bits, back, -bits, x, W_EQ);
+}
+
 bool fold_binary(const char *op, Type *t, int64_t lhs, int64_t rhs, int64_t *value) {
     int64_t x = convert_integer(t, lhs), y = convert_integer(t, rhs);
     uint64_t a = (uint64_t)x, b = (uint64_t)y, z;
+    int bits = abs(width(t));
     if (!strcmp(op, "+")) z = a + b;
     else if (!strcmp(op, "-")) z = a - b;
     else if (!strcmp(op, "*")) z = a * b;
@@ -76,13 +101,14 @@ bool fold_binary(const char *op, Type *t, int64_t lhs, int64_t rhs, int64_t *val
     else if (!strcmp(op, "<=")) z = t->unsig ? a <= b : x <= y;
     else if (!strcmp(op, ">")) z = t->unsig ? a > b : x > y;
     else if (!strcmp(op, "<")) z = t->unsig ? a < b : x < y;
-    else if (!strcmp(op, "<<") && b < 64) z = a << b;
-    else if (!strcmp(op, ">>") && b < 64) z = t->unsig ? a >> b : (uint64_t)(x >> b);
+    else if (!strcmp(op, "<<") && (uint64_t)rhs < (uint64_t)bits) z = a << rhs;
+    else if (!strcmp(op, ">>") && (uint64_t)rhs < (uint64_t)bits) z = t->unsig ? a >> rhs : (uint64_t)(x >> rhs);
     else if (y && !(x == INT64_MIN && y == -1)) {
         if (!strcmp(op, "/")) z = t->unsig ? a / b : (uint64_t)(x / y);
         else if (!strcmp(op, "%")) z = t->unsig ? a % b : (uint64_t)(x % y);
         else return false;
     } else return false;
+    if (!t->unsig && !representable(wide_op(op), bits, &a, &b, &z)) return false;
     *value = convert_integer(t, (int64_t)z);
     return true;
 }
@@ -124,7 +150,7 @@ static bool wide_expr(Node *n, Type *t, uint64_t *out) {
         y[0] = shift;
     } else if (a->next && !eval_wide(a->next, t, y)) return false;
     int result = __lrcc_wide(out, width(t), x, width(t), a->next ? y : NULL, op);
-    if (op < W_EQ) return result;
+    if (op < W_EQ) return result && (t->unsig || representable(op, t->bits, x, y, out));
     *out = result;
     return true;
 }
@@ -214,7 +240,7 @@ bool eval_integer(Node *n, int64_t *v) {
         return true;
     }
     if (is(n, "pos")) *v = x;
-    else if (is(n, "neg")) *v = convert_integer(type(n), (int64_t)(-(uint64_t)x));
+    else if (is(n, "neg")) return fold_binary("-", type(n), 0, x, v);
     else if (is(n, "!")) *v = !x;
     else if (is(n, "~")) *v = convert_integer(type(n), ~x);
     else if (is(n, "&&") && !x) *v = 0;

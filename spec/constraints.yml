@@ -229,6 +229,9 @@
   invalid: tests/sema/declarations.c
 - paragraph: 6.6p4
   summary: Constant expression result must be representable
+  diagnostic: initializer is not a constant expression
+  valid: tests/run/constant_range.c
+  invalid: tests/sema/overflow.c
 - paragraph: 6.7.1p2
   summary: Declarations without declarators must introduce a tag or enumerators
 - paragraph: 6.7.1p4

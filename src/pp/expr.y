@@ -20,7 +20,9 @@ typedef struct {
 
 typedef Token *PP_LTYPE;
 #define PP_LTYPE_IS_DECLARED 1
-#define YYLLOC_DEFAULT(cur, rhs, n) ((cur) = YYRHSLOC(rhs, (n) ? 1 : 0))
+#include "src/parse/location.h"
+#define PP_DEBUG 1
+#define pp_debug (e->pp->p->trace_parser)
 
 static uintmax_t character(Expr *e, Token *t, const char *s) {
     uintmax_t value = (unsigned char)*s++;
@@ -125,6 +127,10 @@ static void pp_error(PP_LTYPE *, Expr *, const char *);
 %token LT "<" GT ">" LE "<=" GE ">=" SHL "<<" SHR ">>"
 %token PLUS "+" MINUS "-" MUL "*" DIV "/" MOD "%" NOT "!" INV "~"
 %nterm <value> expr
+%printer {
+    if ($$.uns) fprintf(yyo, "%juU", $$.bits);
+    else fprintf(yyo, "%jd", (intmax_t)$$.bits);
+} <value>
 %right "?" ":"
 %left "||"
 %left "&&"

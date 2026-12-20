@@ -5,7 +5,6 @@
 
 typedef Token *YYLTYPE;
 #define YYLTYPE_IS_DECLARED 1
-#define YYLLOC_DEFAULT(cur, rhs, n) ((cur) = YYRHSLOC(rhs, (n) ? 1 : 0))
 typedef Node *YYSTYPE;
 #define YYSTYPE_IS_DECLARED 1
 

@@ -180,6 +180,7 @@ int main(int argc, char **argv) {
         else if (!strcmp(arg, "-verify")) options.verify = options.syntax_only = true;
         else if (!strcmp(arg, "-fdump-ast")) options.dump_ast = options.syntax_only = true;
         else if (!strcmp(arg, "-fdump-ir")) options.dump_ir = true;
+        else if (!strcmp(arg, "--trace-parser")) options.trace_parser = true;
         else if (!strcmp(arg, "--trace-ctx")) options.trace_ctx = true;
         else if (!strcmp(arg, "-ffreestanding")) options.freestanding = true;
         else if (!strcmp(arg, "-fno-atomics")) options.no_atomics = true;

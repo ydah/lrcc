@@ -51,4 +51,4 @@ n2549.c:
 n2930.c:
   sha256: f4605cb3701afd461ebdc69dd817d0c059e1653572a04b19a7116d48aa4a0941
   errors:
-    8: "syntax error, unexpected TYPEOF_UNQUAL, expecting ';'"
+    8: "syntax error, unexpected typeof_unqual, expecting ';'"

@@ -1,3 +1,13 @@
+%code top {
+#include "src/parse/location.h"
+#define YYDEBUG 1
+#define yydebug (p->trace_parser)
+#define YYMAXDEPTH 100000
+
+static void mark_recovery(Parser *p) {
+    p->parse_error = true;
+}
+}
 %code requires {
 #include "src/parse/parse.h"
 }
@@ -5,21 +15,37 @@
 int yylex(YYSTYPE *, YYLTYPE *, Parser *);
 void yyerror(YYLTYPE *, Parser *, const char *);
 }
+%start unit
 %expect 0
+%initial-action { @$ = p->cur; }
+%after-shift-error-token mark_recovery
 %locations
 %parse-param {Parser *p}
 %lex-param {Parser *p}
-%token NAME TYPE VARIABLE NUMBER STRING_LITERAL CHARACTER
-%token VA_ARG OFFSETOF GNU_ASM GNU_ALIGNOF GNU_ATTR INT128
-%token ATTR_OPEN ATTR_NAME ATTR_ARGS ENUM_COLON ATOMIC_TS
-%token PTR ELLIPSIS COLONCOLON INC DEC SHL SHR LE GE EQ NE AND OR ASSIGN_OP
-%token VOID CHAR SHORT INT LONG FLOAT DOUBLE SIGNED UNSIGNED BOOL COMPLEX
-%token DECIMAL32 DECIMAL64 DECIMAL128 BITINT STRUCT UNION ENUM TYPEOF TYPEOF_UNQUAL
-%token TYPEDEF EXTERN STATIC THREAD_LOCAL AUTO REGISTER CONSTEXPR CONST VOLATILE RESTRICT
-%token INLINE NORETURN ALIGNAS ATOMIC STATIC_ASSERT ALIGNOF SIZEOF GENERIC TRUE FALSE NULLPTR
-%token IF ELSE SWITCH CASE DEFAULT DO WHILE FOR BREAK CONTINUE GOTO RETURN
-%nonassoc below_ELSE
-%nonassoc ELSE
+%token NAME "identifier" TYPE "typedef name" VARIABLE "ordinary identifier"
+%token NUMBER "number" STRING_LITERAL "string literal"
+%token CHARACTER "character constant"
+%token VA_ARG "__builtin_va_arg" OFFSETOF "__builtin_offsetof" GNU_ASM "asm"
+%token GNU_ALIGNOF "__alignof__" GNU_ATTR "__attribute__" INT128 "__int128"
+%token ATTR_OPEN "[[" ATTR_NAME "attribute name" ATTR_ARGS "attribute arguments"
+%token ENUM_COLON "enum base separator" ATOMIC_TS "_Atomic"
+%token PTR "->" ELLIPSIS "..." COLONCOLON "::" INC "++" DEC "--" SHL "<<" SHR ">>" LE "<="
+%token GE ">=" EQ "==" NE "!=" AND "&&" OR "||" ASSIGN_OP "compound assignment"
+%token VOID "void" CHAR "char" SHORT "short" INT "int" LONG "long" FLOAT "float" DOUBLE "double"
+%token SIGNED "signed" UNSIGNED "unsigned" BOOL "bool" COMPLEX "_Complex"
+%token DECIMAL32 "_Decimal32" DECIMAL64 "_Decimal64" DECIMAL128 "_Decimal128" BITINT "_BitInt"
+%token STRUCT "struct" UNION "union" ENUM "enum" TYPEOF "typeof" TYPEOF_UNQUAL "typeof_unqual"
+%token TYPEDEF "typedef" EXTERN "extern" STATIC "static" THREAD_LOCAL "thread_local" AUTO "auto"
+%token REGISTER "register" CONSTEXPR "constexpr" CONST "const" VOLATILE "volatile"
+%token RESTRICT "restrict"
+%token INLINE "inline" NORETURN "_Noreturn" ALIGNAS "alignas" ATOMIC "atomic qualifier"
+%token STATIC_ASSERT "static_assert" ALIGNOF "alignof" SIZEOF "sizeof" GENERIC "_Generic"
+%token TRUE "true" FALSE "false" NULLPTR "nullptr"
+%token IF "if" ELSE "else" SWITCH "switch" CASE "case" DEFAULT "default" DO "do" WHILE "while"
+%token FOR "for" BREAK "break" CONTINUE "continue" GOTO "goto" RETURN "return"
+%precedence below_ELSE
+%precedence ELSE
+%printer { if (@$) fputs(@$->text, yyo); } NAME NUMBER STRING_LITERAL CHARACTER ATTR_NAME ASSIGN_OP
 %destructor { pop(p); } save_context function_head
 %rule scoped(X): save_context X { pop(p); $$ = $2; } ;
 %rule opt(X): %empty { $$ = NULL; } | X ;
@@ -55,8 +81,8 @@ external_declaration
         if (!p->gnu) error_at(p,@1,"extra semicolon outside of a function");
         external(p,NULL); $$ = NULL;
     }
-    | error ';' { external(p,NULL); $$ = NULL; }
-    | error '}' { external(p,NULL); $$ = NULL; }
+    | error ';' { yyerrok; external(p,NULL); $$ = NULL; }
+    | error '}' { yyerrok; external(p,NULL); $$ = NULL; }
     ;
 function_head
     : specs var_decl { $$ = function_scope(p,$1,$2); }
@@ -242,7 +268,7 @@ designator: '[' conditional ']' { $$ = N("subscript",@1,$2); }
           | '.' id { $$ = N("member",@1,$2); } ;
 
 compound: '{' opt(many(item)) '}' { $$ = N("block",@1,$2); } ;
-item: declaration | unlabeled | label | error ';' { $$ = NULL; } ;
+item: declaration | unlabeled | label | error ';' { yyerrok; $$ = NULL; } ;
 statement: unlabeled | label statement { $$ = N("labeled",@1,$1,$2); } ;
 label: plain_label | attrs plain_label { $$ = attribute($2,$1); } ;
 plain_label: id ':' { $$ = N("label",@1,$1); }

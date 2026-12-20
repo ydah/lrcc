@@ -198,8 +198,7 @@ int yylex(YYSTYPE *value, YYLTYPE *loc, Parser *p) {
 }
 
 void yyerror(YYLTYPE *loc, Parser *p, const char *msg) {
-    p->parse_error = true;
-    if (strstr(msg,"unexpected VARIABLE") || strstr(msg,"unexpected TYPE,"))
-        error_at(p,*loc,"unexpected identifier '%s'",(*loc)->text);
+    if (*loc && (strstr(msg,"unexpected ordinary identifier") || strstr(msg,"unexpected typedef name")))
+        error_at(p,*loc,"'%s': %s",(*loc)->text,msg);
     else error_at(p,*loc,"%s",msg);
 }
